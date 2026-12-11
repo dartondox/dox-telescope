@@ -194,8 +194,10 @@ void recordContent(
     if (config.filterBatch == null) {
       // the filter first: an entry it drops is never shaped or encoded
       recorder.tag(entry);
-      if (!recorder.wanted(entry)) return;
-      entry.filtered = true;
+      bool? wanted = recorder.wanted(entry);
+      if (wanted == false) return;
+      // null: the state is old; the write filters it
+      entry.filtered = wanted == true;
     }
     Shaper shaper = Shaper(
       hiddenFields: Telescope._hiddenFields,

@@ -81,10 +81,14 @@ class Recorder {
       base + Duration(milliseconds: _random.nextInt(base.inMilliseconds));
 
   /// True when [entry] is stored: the entry filter, or a monitored tag.
-  /// It reads the state of the table again in the background when it is
-  /// old.
-  bool wanted(IncomingEntry entry) {
-    _refreshState();
+  /// Null when the state (pause, monitored tags) is old: then the write
+  /// decides, after it read the state again.
+  bool? wanted(IncomingEntry entry) {
+    if (_stateReading != null ||
+        DateTime.now().difference(_stateReadAt) > stateTtl) {
+      _refreshState();
+      return null;
+    }
     if (_paused) return false;
     EntryFilter? filter = config.filter;
     return filter == null ||
@@ -98,7 +102,6 @@ class Recorder {
         DateTime.now().difference(_stateReadAt) <= stateTtl) {
       return;
     }
-    _stateReadAt = DateTime.now();
     _stateReading = Zone.root.run(() async {
       try {
         var (bool paused, Set<String> tags) = await store.state();
@@ -107,6 +110,9 @@ class Recorder {
       } catch (error) {
         _warn('can not read the state: $error');
       } finally {
+        // also after an error: no read on every entry while the database
+        // is down
+        _stateReadAt = DateTime.now();
         _stateReading = null;
       }
     });
@@ -248,6 +254,10 @@ class Recorder {
       _bytes -= e.size;
     }
     try {
+      if (DateTime.now().difference(_stateReadAt) > stateTtl) {
+        _refreshState();
+      }
+      await _stateReading;
       if (dropped > 0) {
         _warn('$dropped entries were dropped: the buffer was full');
         dropped = 0;
