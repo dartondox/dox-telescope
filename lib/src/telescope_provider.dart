@@ -27,6 +27,9 @@ class TelescopeProvider extends DoxProvider {
     if (config.enabled) TelescopeDashboard(config).register();
   }
 
+  @override
+  void boot() => Telescope.boot();
+
   /// writes the entries that still wait in memory
   @override
   Future<void> shutdown() => Telescope.stop();

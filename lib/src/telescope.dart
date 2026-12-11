@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dox_core/dox_core.dart' show Dox;
+
 import 'entry.dart';
 import 'recorder.dart';
 import 'store.dart';
@@ -46,6 +48,14 @@ class Telescope {
     }
   }
 
+  /// Run `boot()` of each watcher. `TelescopeProvider.boot` calls it.
+  static void boot() {
+    if (_recorder == null) return;
+    for (Watcher watcher in _config?.watchers ?? const <Watcher>[]) {
+      watcher.boot();
+    }
+  }
+
   /// Stop the watchers and write what is left.
   static Future<void> stop() async {
     Recorder? recorder = _recorder;
@@ -80,13 +90,18 @@ class Telescope {
   }) {
     Recorder? recorder = _recorder;
     if (recorder == null || !_types.contains(type) || isOwnWork) return;
+    String? batch = batchId ?? currentBatchId;
+    // A worker or scheduler process records only inside a job or a task,
+    // like the web server only inside a request: its polling queries and
+    // its idle Redis calls are not entries.
+    if (batch == null && !Dox().isWebServer) return;
     recorder.add(
       IncomingEntry(
         type,
         content,
         tags: tags,
         familyHash: familyHash,
-        batchId: batchId ?? currentBatchId ?? IncomingEntry.newId(),
+        batchId: batch ?? IncomingEntry.newId(),
       ),
     );
   }

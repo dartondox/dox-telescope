@@ -11,4 +11,6 @@ export 'src/telescope_provider.dart';
 export 'src/telescope_tables.dart';
 export 'src/watcher.dart';
 export 'src/watchers/core_watchers.dart';
+export 'src/watchers/package_watchers.dart';
+export 'src/watchers/queue_watcher.dart';
 export 'src/watchers/request_watcher.dart';

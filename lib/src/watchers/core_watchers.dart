@@ -4,16 +4,29 @@ import 'package:dox_orm/dox_orm.dart';
 import '../entry.dart';
 import '../telescope.dart';
 import '../watcher.dart';
+import 'package_watchers.dart';
+import 'queue_watcher.dart';
 import 'request_watcher.dart';
 
-/// The watchers that need no other package: requests, queries,
-/// exceptions, logs and dumps.
+/// Every watcher. A watcher of a package that the app does not use
+/// (eg. no mailer, no Redis) gets no call and records nothing.
 List<Watcher> defaultWatchers() => <Watcher>[
   RequestWatcher(),
   QueryWatcher(),
   ExceptionWatcher(),
   LogWatcher(),
   DumpWatcher(),
+  JobWatcher(),
+  BatchWatcher(),
+  ScheduleWatcher(),
+  CacheWatcher(),
+  GateWatcher(),
+  HttpClientWatcher(),
+  MailWatcher(),
+  NotificationWatcher(),
+  ModelWatcher(),
+  RedisWatcher(),
+  ViewWatcher(),
 ];
 
 /// Records each query of every connection: SQL, values, time and

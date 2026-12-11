@@ -29,6 +29,10 @@ abstract class Watcher {
   /// add the listener
   void start();
 
+  /// Runs after `setup()` of every provider (`DoxProvider.boot`), for a
+  /// hook that another provider clears in its own `setup()`. Optional.
+  void boot() {}
+
   /// remove the listener
   void stop();
 }
