@@ -1,0 +1,12 @@
+## 0.0.1
+
+- First version.
+- New: `TelescopeProvider` and `TelescopeConfig`. Telescope records only when `enabled` is true. The default is on when `APP_ENV` is `development`, `local`, `test` or `testing`. When it is off, Telescope adds no middleware, no listener and no route.
+- New: watchers for requests, queries, exceptions, logs, dumps, jobs, batches, scheduled tasks, cache calls, `Gate` checks, outgoing HTTP requests, emails, notifications, model writes, Redis commands and view renders. `defaultWatchers()` gives all of them.
+- New: each entry has a batch id. The entries of a request, a job or a scheduled task have the id of that request, job or task.
+- New: the dashboard at `/telescope`: a list page for each type, with paging, a search by tag and a refresh every 5 seconds, and a page for each entry with the entries of its batch. It marks slow and duplicate queries, and counts the same exceptions. Pause, resume and clear buttons. A Monitoring page for monitored tags. Light and dark theme.
+- New: `authorize` and `middleware` for the dashboard. Without `authorize`, the dashboard opens only in the local environments.
+- New: `hiddenHeaders` and `hiddenFields` hide secret values before they are stored. `maxContentBytes` cuts long values.
+- New: `filter`, `filterBatch` and `tag`. Outside the local environments, the default filter keeps only problems.
+- New: `pruneHours` and `maxEntries` remove old entries.
+- New: `dox telescope:table`, `dox telescope:prune [--hours=24]` and `dox telescope:clear`.
