@@ -199,7 +199,7 @@ class Recorder {
     if (tagger == null || state.tagged) return;
     state.tagged = true;
     try {
-      e.tags.addAll(tagger(e));
+      e.tags.addAll(tagger(e).map(fitTag));
     } catch (error) {
       _warn('the tag callback failed: $error');
     }

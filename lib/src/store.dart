@@ -27,8 +27,10 @@ const int tagLength = 255;
 /// it (stable, so the entries of one batch stay together)
 String fitId(String id) => id.length <= idLength ? id : hashText(id);
 
-/// [tag] cut to its column, never in the middle of a character
-String fitTag(String tag) {
+/// [tag] as it fits its column: no NUL (Postgres refuses it in text),
+/// cut to its length, never in the middle of a character
+String fitTag(String raw) {
+  String tag = raw.contains('\u0000') ? raw.replaceAll('\u0000', '') : raw;
   if (tag.length <= tagLength) return tag;
   int end = tagLength;
   int last = tag.codeUnitAt(end - 1);
@@ -133,14 +135,21 @@ class TelescopeStore {
       try {
         await _insertRows(part);
       } catch (error) {
-        // one bad row must not lose the chunk: once more, one by one
-        for (IncomingEntry e in part) {
+        // One bad row must not lose the chunk: once more, one by one. The
+        // first row tells if that can help: when it fails too, with an
+        // error of the database itself (no table, no connection, a
+        // timeout), the others would fail the same way.
+        for (int r = 0; r < part.length; r++) {
           if (stopped) return;
           try {
-            await _insertRows(<IncomingEntry>[e]);
+            await _insertRows(<IncomingEntry>[part[r]]);
           } catch (rowError) {
             dropped++;
             firstError ??= rowError;
+            if (r == 0 && isDatabaseDown(rowError)) {
+              dropped += part.length - 1;
+              break;
+            }
           }
         }
       }
@@ -148,7 +157,38 @@ class TelescopeStore {
     if (dropped > 0) throw TelescopeWriteError(dropped, firstError);
   });
 
-  Future<void> _insertRows(List<IncomingEntry> part) async {
+  /// the multi-row writes that ran, for tests
+  int writes = 0;
+
+  /// True for an error of the database itself (no table, no connection,
+  /// a timeout), not of one row.
+  static bool isDatabaseDown(Object error) {
+    String text = '$error'.toLowerCase();
+    return const <String>[
+      'does not exist',
+      "doesn't exist",
+      'no such table',
+      'connection',
+      'connect',
+      'timeout',
+      'timed out',
+      'refused',
+      'closed',
+      'broken pipe',
+    ].any(text.contains);
+  }
+
+  /// the entries of [part] and their tags, in one transaction: a failed
+  /// tag never leaves the entries without their tags
+  Future<void> _insertRows(List<IncomingEntry> part) {
+    writes++;
+    return QueryBuilder.transaction(
+      () => _insertRowsNow(part),
+      connection: connection,
+    );
+  }
+
+  Future<void> _insertRowsNow(List<IncomingEntry> part) async {
     JsonEncoder encoder = const JsonEncoder();
     await table(TelescopeTables.entries).insertMany(<Map<String, dynamic>>[
       for (IncomingEntry e in part)

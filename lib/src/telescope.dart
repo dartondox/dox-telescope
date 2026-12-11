@@ -211,7 +211,8 @@ void recordContent(
     IncomingEntry entry = IncomingEntry(
       type,
       content,
-      tags: <String>[...?tags],
+      // a tag gets its stored form once, here: every compare sees it
+      tags: <String>[for (String t in tags ?? const <String>[]) fitTag(t)],
       familyHash: familyHash == null ? null : fitId(familyHash),
       batchId: batch ?? newEntryId(),
     );
@@ -367,42 +368,78 @@ String maskUrlText(String text) {
   int hash = text.indexOf('#');
   int at = text.indexOf('@');
   if (q < 0 && hash < 0 && at < 0) return text;
-  if (Uri.tryParse(text) == null) {
-    int cut = <int>[q, hash, at].where((int i) => i >= 0).reduce(min);
-    return '${text.substring(0, cut)}${Telescope.hidden}';
-  }
+  // `host\@evil` parses to another host: treat it as not a URL
+  bool odd = at >= 0 && text.lastIndexOf(r'\', at) >= 0;
+  if (odd || Uri.tryParse(text) == null) return _cutText(text, q, hash, at);
   String out = text;
   // the fragment (`#access_token=...` of a redirect)
   if (hash >= 0) {
     out = out.substring(0, hash);
     if (q > hash) q = -1;
   }
-  // the user info of `scheme://user:pass@host`
-  int start = out.indexOf('://');
-  if (start >= 0) {
-    int host = start + 3;
+  // the user info of `scheme://user:pass@host` and `//user:pass@host`
+  int host = _authorityStart(out);
+  if (host >= 0) {
     int end = out.length;
     for (String stop in <String>['/', '?']) {
       int i = out.indexOf(stop, host);
       if (i >= 0 && i < end) end = i;
     }
-    int user = out.lastIndexOf('@', end - 1);
+    int user = end > host ? out.lastIndexOf('@', end - 1) : -1;
     if (user >= host) {
       out = '${out.substring(0, host)}${out.substring(user + 1)}';
       q = out.indexOf('?');
     }
   }
   if (q < 0) return out;
-  String query = out.substring(q + 1);
-  String masked = query
-      .split('&')
-      .map((String part) {
-        int eq = part.indexOf('=');
-        String raw = eq < 0 ? part : part.substring(0, eq);
-        return _hiddenQueryKey(raw) ? '$raw=${Telescope.hidden}' : part;
-      })
-      .join('&');
-  return '${out.substring(0, q + 1)}$masked';
+  return '${out.substring(0, q + 1)}${_maskQuery(out.substring(q + 1))}';
+}
+
+/// where the authority starts: after `://`, or after a leading `//`;
+/// -1 when there is none
+int _authorityStart(String text) {
+  int scheme = text.indexOf('://');
+  if (scheme >= 0) return scheme + 3;
+  return text.startsWith('//') ? 2 : -1;
+}
+
+/// A text that is not a URL: cut at the first `?`, `#` or `@`. A cut at
+/// `@` goes back to the start of the user info (after `://`, a leading
+/// `//`, or the last space before it).
+String _cutText(String text, int q, int hash, int at) {
+  int cut = <int>[q, hash, at].where((int i) => i >= 0).reduce(min);
+  if (cut == at) {
+    int host = text.lastIndexOf('://', at);
+    if (host >= 0) {
+      host += 3;
+    } else if (text.startsWith('//')) {
+      host = 2;
+    } else {
+      host = text.lastIndexOf(RegExp(r'\s'), at) + 1;
+    }
+    // a space between the authority and the @: the user info starts there
+    int space = text.lastIndexOf(RegExp(r'\s'), at);
+    if (space + 1 > host) host = space + 1;
+    cut = host;
+  }
+  return '${text.substring(0, cut)}${Telescope.hidden}';
+}
+
+/// [query] with the values of the hidden fields hidden; the separators
+/// `&` and `;` and the rest stay as they are
+String _maskQuery(String query) {
+  StringBuffer out = StringBuffer();
+  int start = 0;
+  for (int i = 0; i <= query.length; i++) {
+    if (i < query.length && query[i] != '&' && query[i] != ';') continue;
+    String part = query.substring(start, i);
+    int eq = part.indexOf('=');
+    String raw = eq < 0 ? part : part.substring(0, eq);
+    out.write(_hiddenQueryKey(raw) ? '$raw=${Telescope.hidden}' : part);
+    if (i < query.length) out.write(query[i]);
+    start = i + 1;
+  }
+  return out.toString();
 }
 
 bool _hiddenQueryKey(String raw) {
@@ -413,6 +450,13 @@ bool _hiddenQueryKey(String raw) {
     // a key that can not be read may be anything: hide its value
     return true;
   }
+  // `&amp;token=`, `+token=`, ` token=`: the key is still `token`
+  key = key.trim();
+  if (key.toLowerCase().startsWith('amp;')) key = key.substring(4);
+  while (key.startsWith('+')) {
+    key = key.substring(1);
+  }
+  key = key.trim();
   for (String part in key.split(RegExp(r'[\[\]]'))) {
     if (part.isNotEmpty &&
         Telescope._hiddenFields.contains(part.toLowerCase())) {

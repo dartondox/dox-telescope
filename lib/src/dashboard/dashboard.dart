@@ -69,7 +69,7 @@ class TelescopeDashboard {
   Future<DoxResponse> list(DoxRequest req) => _guard(req, () async {
     EntryType? type = EntryType.fromSlug('${req.param['type']}');
     if (type == null) return _notFound(req);
-    String tag = '${req.input('tag') ?? ''}'.trim();
+    String tag = fitTag('${req.input('tag') ?? ''}'.trim());
     int page = req.integer('page', 1).clamp(1, 100000);
     List<StoredEntry> entries = await _store.list(type, tag: tag, page: page);
     Map<String, int> families = type == EntryType.exception
@@ -130,7 +130,7 @@ class TelescopeDashboard {
 
   Future<DoxResponse> changeMonitoring(DoxRequest req) =>
       _guard(req, post: true, () async {
-        String tag = '${req.input('tag') ?? ''}'.trim();
+        String tag = fitTag('${req.input('tag') ?? ''}'.trim());
         if (tag.isNotEmpty && tag != TelescopeStore.pausedTag) {
           if (req.input('action') == 'remove') {
             await _store.unmonitor(tag);
