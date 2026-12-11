@@ -4,6 +4,7 @@ import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_core/testing.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/shaper.dart';
 import 'package:test/test.dart';
 

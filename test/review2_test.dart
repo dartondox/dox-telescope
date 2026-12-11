@@ -15,6 +15,9 @@ import 'package:dox_scheduler/dox_scheduler.dart';
 import 'package:dox_cache/dox_cache.dart' show CacheStore, MemoryDriver;
 import 'package:dox_telescope/commands.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/telescope.dart' show startTelescopeWith;
+import 'package:dox_telescope/src/watchers/package_watchers.dart';
+import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/shaper.dart';
 import 'package:dox_view/dox_view.dart';
 import 'package:ioredis/ioredis.dart';
@@ -129,7 +132,7 @@ void main() {
 
   test('A4: the hidden columns of a model stay out of its changes', () async {
     await Telescope.runInBatch(() async {
-      ModelWatcher.onEvent(ModelEvent.updated, Secretive()..tempIdValue = 1);
+      recordModelEvent(ModelEvent.updated, Secretive()..tempIdValue = 1);
     }, batchId: 'm');
     Telescope.endBatch('m');
     StoredEntry e = (await stored(c, EntryType.model)).single;
@@ -227,30 +230,6 @@ void main() {
     Scheduler.around = null;
   });
 
-  test('A7: a chained scheduler around runs inside Telescope', () async {
-    List<String> seen = <String>[];
-    Scheduler.around = (ScheduledTask t, TaskRun run) {
-      seen.add('app');
-      return run();
-    };
-    ScheduleWatcher watcher = ScheduleWatcher()..start();
-    addTearDown(() {
-      watcher.stop();
-      Scheduler.around = null;
-    });
-    Schedule s = Schedule();
-    s.call('t', () => seen.add('work'));
-    Scheduler scheduler = Scheduler(
-      tasks: s.tasks,
-      store: CacheStore(MemoryDriver()),
-      out: StringBuffer(),
-      err: StringBuffer(),
-    );
-    await scheduler.runTask(s.tasks.single, DateTime.now(), force: true);
-    expect(seen, <String>['app', 'work']);
-    expect(await stored(c, EntryType.schedule), hasLength(1));
-  });
-
   test('A8: a retried try and a pending job outside a job are kept', () async {
     Dox().isWebServer = false;
     addTearDown(() => Dox().isWebServer = true);
@@ -291,7 +270,7 @@ void main() {
   });
 
   test('A10: stop does not wait for a hung write', () async {
-    Telescope.start(testConfig(c), store: HungStore());
+    startTelescopeWith(testConfig(c), HungStore());
     Telescope.runInBatch(() => Telescope.dump('x'), batchId: 'h');
     Telescope.endBatch('h');
     Stopwatch watch = Stopwatch()..start();

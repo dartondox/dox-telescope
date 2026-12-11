@@ -4,6 +4,7 @@ import 'package:dox_core/command.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/commands.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/store.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';

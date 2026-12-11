@@ -12,6 +12,9 @@ import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_scheduler/dox_scheduler.dart';
 import 'package:dox_auth/dox_auth.dart' show Gate;
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/entry.dart';
+import 'package:dox_telescope/src/watchers/package_watchers.dart';
+import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/recorder.dart';
 import 'package:test/test.dart';
 
@@ -134,7 +137,7 @@ void main() {
 
   test('Redis secrets are hidden', () {
     Telescope.start(testConfig(c));
-    String shown(List<Object> command) => RedisWatcher.shown(command);
+    String shown(List<Object> command) => redisShown(command);
     expect(shown(<Object>['AUTH', 'user', 'pw']), 'AUTH ********');
     expect(shown(<Object>['HELLO', '3', 'AUTH', 'u', 'pw']), 'HELLO ********');
     expect(
@@ -236,8 +239,12 @@ void main() {
       TelescopeConfig(maxBufferBytes: 1000),
       TelescopeStore(c),
     );
-    IncomingEntry entry(int size) =>
-        IncomingEntry(EntryType.log, <String, Object?>{})..size = size;
+    IncomingEntry entry(int size) {
+      IncomingEntry e = IncomingEntry(EntryType.log, <String, Object?>{});
+      stateOf(e).size = size;
+      return e;
+    }
+
     for (int i = 0; i < 5; i++) {
       recorder.add(entry(300));
     }

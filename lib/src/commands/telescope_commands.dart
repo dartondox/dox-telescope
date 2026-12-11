@@ -65,9 +65,9 @@ class CreateTelescopeTables extends Migration {
 /// tables on another connection than the default one), then the
 /// database of the migrations: `DATABASE_URL`, or `DB_CONNECTION`,
 /// `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE`.
-abstract class TelescopeDbCommand extends Command {
+abstract class _TelescopeDbCommand extends Command {
   /// [driver] for tests; else one is opened from the options or `.env`
-  TelescopeDbCommand({this.driver});
+  _TelescopeDbCommand({this.driver});
 
   final DBDriver? driver;
 
@@ -165,7 +165,7 @@ abstract class TelescopeDbCommand extends Command {
 
 /// `dox telescope:prune [--hours=24]`: remove the entries older than
 /// the hours.
-class TelescopePruneCommand extends TelescopeDbCommand {
+class TelescopePruneCommand extends _TelescopeDbCommand {
   TelescopePruneCommand({super.driver});
 
   @override
@@ -197,7 +197,7 @@ class TelescopePruneCommand extends TelescopeDbCommand {
 }
 
 /// `dox telescope:clear`: remove every entry.
-class TelescopeClearCommand extends TelescopeDbCommand {
+class TelescopeClearCommand extends _TelescopeDbCommand {
   TelescopeClearCommand({super.driver});
 
   @override

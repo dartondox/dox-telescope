@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/store.dart';
 
 /// SQLite always runs. Postgres runs when `PG_PORT` is set, MySQL when
 /// `MYSQL_PORT` is set.

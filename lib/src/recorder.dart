@@ -55,6 +55,10 @@ class Recorder {
 
   /// the monitored tags, read from the table every [stateTtl]
   Set<String> monitored = <String>{};
+
+  /// goes up with each change of the dashboard of this isolate; a read
+  /// of the table that started before it is ignored
+  int _stateVersion = 0;
   DateTime _stateReadAt = DateTime.utc(2000);
   Future<void>? _stateReading;
   late DateTime _nextPrune;
@@ -102,9 +106,12 @@ class Recorder {
         DateTime.now().difference(_stateReadAt) <= stateTtl) {
       return;
     }
+    int version = _stateVersion;
     _stateReading = Zone.root.run(() async {
       try {
         var (bool paused, Set<String> tags) = await store.state();
+        // the dashboard changed the state meanwhile: this read is old
+        if (version != _stateVersion) return;
         _paused = paused;
         monitored = tags;
       } catch (error) {
@@ -121,6 +128,7 @@ class Recorder {
   /// The dashboard of this isolate changed the state: use it at once.
   /// The other isolates read it within [stateTtl].
   void noteState({bool? paused, String? monitor, String? unmonitor}) {
+    _stateVersion++;
     if (paused != null) _paused = paused;
     if (monitor != null) monitored = <String>{...monitored, monitor};
     if (unmonitor != null) {
@@ -144,15 +152,13 @@ class Recorder {
   void add(IncomingEntry entry) {
     if (_cancelled) return;
     _refreshState();
-    if (_bytes + entry.size > config.maxBufferBytes) {
-      // write the buffer: its bytes are free at the start of the write
-      if (_writing == null && _buffer.isNotEmpty) unawaited(flush(held: false));
-      if (_bytes + entry.size > config.maxBufferBytes) {
-        dropped++;
-        return;
-      }
+    int size = stateOf(entry).size;
+    if (_bytes + size > config.maxBufferBytes) _makeRoom(size);
+    if (_bytes + size > config.maxBufferBytes) {
+      dropped++;
+      return;
     }
-    _bytes += entry.size;
+    _bytes += size;
     _Held? held = _held[entry.batchId];
     if (held != null) {
       held.entries.add(entry);
@@ -163,6 +169,23 @@ class Recorder {
     _schedule(
       _buffer.length >= batchSize ? Duration.zero : config.flushInterval,
     );
+  }
+
+  /// Free bytes for an entry of [size]: write the buffer (its bytes are
+  /// free at the start of the write), then the oldest open batches, one
+  /// after the other (they are filtered with what they have). Only when
+  /// no write runs: the bytes of a running write are not free yet.
+  void _makeRoom(int size) {
+    while (_writing == null && _bytes + size > config.maxBufferBytes) {
+      if (_buffer.isEmpty) {
+        if (_held.isEmpty) return;
+        String oldest = _held.keys.first;
+        _Held held = _held.remove(oldest)!;
+        _release(held.entries);
+        if (_buffer.isEmpty) continue;
+      }
+      unawaited(flush(held: false));
+    }
   }
 
   /// move [entries] of one batch to the buffer, after the batch filter
@@ -176,11 +199,21 @@ class Recorder {
     ];
     if (filter != null && !_safely(() => filter(kept))) {
       for (IncomingEntry e in entries) {
-        _bytes -= e.size;
+        _bytes -= stateOf(e).size;
       }
       return;
     }
-    _buffer.addAll(entries);
+    for (IncomingEntry e in kept) {
+      // filtered now: the shaped map is not needed any more, only its JSON
+      EntryState state = stateOf(e);
+      state.filtered = true;
+      state.content = const <String, Object?>{};
+    }
+    // the entries that the entry filter dropped are not written
+    for (IncomingEntry e in entries) {
+      if (!stateOf(e).filtered) _bytes -= stateOf(e).size;
+    }
+    _buffer.addAll(kept);
     _schedule(config.flushInterval);
   }
 
@@ -196,6 +229,7 @@ class Recorder {
   }
 
   void _schedule(Duration wait) {
+    if (_cancelled) return;
     if (_timer != null && wait != Duration.zero) return;
     _timer?.cancel();
     // the root zone: the timer must not keep the zone of a request
@@ -213,8 +247,20 @@ class Recorder {
     }
   }
 
-  /// stop the timer; [flush] still writes what is left, also the held
-  /// batches
+  /// Write what is left (also the open batches), wait for a running
+  /// prune, then write no more.
+  Future<void> close() async {
+    cancel();
+    await flush();
+    await _pruning;
+    _closed = true;
+  }
+
+  /// set by [close]: nothing is written any more
+  bool _closed = false;
+
+  /// stop the timer and take no more entries; [flush] still writes what
+  /// is left, also the held batches
   void cancel() {
     _cancelled = true;
     _timer?.cancel();
@@ -247,11 +293,15 @@ class Recorder {
   }
 
   Future<void> _write() async {
+    if (_closed) {
+      _buffer = <IncomingEntry>[];
+      return;
+    }
     // the bytes are free at once, before the first await
     List<IncomingEntry> entries = _buffer;
     _buffer = <IncomingEntry>[];
     for (IncomingEntry e in entries) {
-      _bytes -= e.size;
+      _bytes -= stateOf(e).size;
     }
     try {
       if (DateTime.now().difference(_stateReadAt) > stateTtl) {
@@ -278,7 +328,7 @@ class Recorder {
     EntryFilter? filter = config.filter;
     return <IncomingEntry>[
       for (IncomingEntry e in entries)
-        if (e.filtered ||
+        if (stateOf(e).filtered ||
             filter == null ||
             _monitoredTag(e) ||
             _safely(() => filter(e)))
@@ -289,8 +339,8 @@ class Recorder {
   /// add the tags of `TelescopeConfig.tag` to [e], once
   void tag(IncomingEntry e) {
     EntryTagger? tagger = config.tag;
-    if (tagger == null || e.tagged) return;
-    e.tagged = true;
+    if (tagger == null || stateOf(e).tagged) return;
+    stateOf(e).tagged = true;
     try {
       e.tags.addAll(tagger(e));
     } catch (error) {
@@ -314,7 +364,9 @@ class Recorder {
   /// start a prune in the background when it is time. The writes do not
   /// wait for it.
   void _maybePrune() {
-    if (_pruning != null || DateTime.now().isBefore(_nextPrune)) return;
+    if (_cancelled || _pruning != null || DateTime.now().isBefore(_nextPrune)) {
+      return;
+    }
     _nextPrune = DateTime.now().add(_jitter(pruneEvery));
     _pruning = Zone.root.run(() async {
       try {

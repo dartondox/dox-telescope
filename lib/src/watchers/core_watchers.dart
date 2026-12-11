@@ -16,6 +16,7 @@ List<Watcher> defaultWatchers() => <Watcher>[
   ExceptionWatcher(),
   LogWatcher(),
   DumpWatcher(),
+  EventWatcher(),
   JobWatcher(),
   BatchWatcher(),
   ScheduleWatcher(),
@@ -43,12 +44,12 @@ class QueryWatcher extends Watcher {
   EntryType get type => EntryType.query;
 
   @override
-  void start() => SqlQueryBuilder().listen(onQuery);
+  void start() => SqlQueryBuilder().listen(_onQuery);
 
   @override
-  void stop() => SqlQueryBuilder().removeListener(onQuery);
+  void stop() => SqlQueryBuilder().removeListener(_onQuery);
 
-  void onQuery(QueryEvent e) {
+  void _onQuery(QueryEvent e) {
     if (Telescope.isOwnWork) return;
     double ms = e.time.inMicroseconds / 1000;
     bool slow = ms >= slowMs;
@@ -63,7 +64,7 @@ class QueryWatcher extends Watcher {
       },
       tags: <String>[if (slow) 'slow'],
       // the same SQL twice in one request is a duplicate
-      familyHash: IncomingEntry.hash(e.sql),
+      familyHash: hashText(e.sql),
     );
   }
 }
@@ -76,43 +77,44 @@ class ExceptionWatcher extends Watcher {
   EntryType get type => EntryType.exception;
 
   @override
-  void start() => ExceptionHandler.listen(onError);
+  void start() => ExceptionHandler.listen(_onError);
 
   @override
-  void stop() => ExceptionHandler.removeListener(onError);
+  void stop() => ExceptionHandler.removeListener(_onError);
 
-  void onError(Object error, StackTrace stack) => record(error, stack);
+  void _onError(Object error, StackTrace stack) =>
+      recordException(error, stack);
+}
 
-  /// record [error]. Also for errors that the app catches itself.
-  static void record(Object error, StackTrace stack, {String? batchId}) {
-    String trace = stack.toString();
-    String place = _place(trace);
-    String kind = '${error.runtimeType}';
-    recordContent(
-      EntryType.exception,
-      <String, Object?>{
-        'class': kind,
-        'message': Telescope.cut('$error'),
-        'place': place,
-        'trace': Telescope.cut(trace),
-      },
-      tags: <String>[kind],
-      familyHash: IncomingEntry.hash('$kind|$place'),
-      batchId: batchId,
-    );
+/// record [error]. Not exported.
+void recordException(Object error, StackTrace stack, {String? batchId}) {
+  String trace = stack.toString();
+  String place = _place(trace);
+  String kind = '${error.runtimeType}';
+  recordContent(
+    EntryType.exception,
+    <String, Object?>{
+      'class': kind,
+      'message': Telescope.cut('$error'),
+      'place': place,
+      'trace': Telescope.cut(trace),
+    },
+    tags: <String>[kind],
+    familyHash: hashText('$kind|$place'),
+    batchId: batchId,
+  );
+}
+
+/// the first frame of [trace], like `package:app/x.dart 12:5`
+String _place(String trace) {
+  for (String line in trace.split('\n')) {
+    String l = line.trim();
+    if (l.isEmpty) continue;
+    // `#0      main (file:///a.dart:3:5)` or `package:a/b.dart 3:5  main`
+    Match? m = RegExp(r'\((.+)\)$').firstMatch(l);
+    return m?.group(1) ?? l.split(RegExp(r'\s+')).first;
   }
-
-  /// the first frame of [trace], like `package:app/x.dart 12:5`
-  static String _place(String trace) {
-    for (String line in trace.split('\n')) {
-      String l = line.trim();
-      if (l.isEmpty) continue;
-      // `#0      main (file:///a.dart:3:5)` or `package:a/b.dart 3:5  main`
-      Match? m = RegExp(r'\((.+)\)$').firstMatch(l);
-      return m?.group(1) ?? l.split(RegExp(r'\s+')).first;
-    }
-    return '';
-  }
+  return '';
 }
 
 /// Records each line of `Logger.log`, also when the console logger is
@@ -127,12 +129,12 @@ class LogWatcher extends Watcher {
   EntryType get type => EntryType.log;
 
   @override
-  void start() => Logger.listen(onLog);
+  void start() => Logger.listen(_onLog);
 
   @override
-  void stop() => Logger.removeListener(onLog);
+  void stop() => Logger.removeListener(_onLog);
 
-  void onLog(LogEvent e) {
+  void _onLog(LogEvent e) {
     if (Telescope.isOwnWork || !Logger.shouldLog(e.level, level)) return;
     recordContent(
       EntryType.log,
@@ -151,6 +153,20 @@ class LogWatcher extends Watcher {
 class DumpWatcher extends Watcher {
   @override
   EntryType get type => EntryType.dump;
+
+  @override
+  void start() {}
+
+  @override
+  void stop() {}
+}
+
+/// Turns on the Events page, for `Telescope.record` with a
+/// `TelescopeEntry` of the type `event` (the events of the app or of a
+/// package). It listens to nothing itself.
+class EventWatcher extends Watcher {
+  @override
+  EntryType get type => EntryType.event;
 
   @override
   void start() {}

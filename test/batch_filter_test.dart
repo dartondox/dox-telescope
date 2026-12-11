@@ -2,6 +2,8 @@ import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_core/testing.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/entry.dart';
+import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/recorder.dart';
 import 'package:test/test.dart';
 
@@ -107,13 +109,13 @@ void main() {
       maxBatchAge: const Duration(milliseconds: 50),
     );
     recorder.openBatch('never');
-    recorder.add(
-      IncomingEntry(EntryType.exception, <String, Object?>{
-          'class': 'X',
-        }, batchId: 'never')
-        ..json = '{"class":"X"}'
-        ..size = 13,
-    );
+    IncomingEntry never = IncomingEntry(EntryType.exception, <String, Object?>{
+      'class': 'X',
+    }, batchId: 'never');
+    stateOf(never)
+      ..json = '{"class":"X"}'
+      ..size = 13;
+    recorder.add(never);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     await recorder.flush(held: false);
     expect(await TelescopeStore(c).list(EntryType.exception), hasLength(1));

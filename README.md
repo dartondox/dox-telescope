@@ -5,7 +5,7 @@ A debug dashboard for [Dox](https://dartondox.dev) apps. It records what the app
 - requests, queries, exceptions and logs
 - jobs and batches of `dox_queue`, and the tasks of `dox_scheduler`
 - cache calls, `Gate` checks, outgoing HTTP requests, emails, notifications, model writes, Redis commands, view renders and Inertia pages
-- the values that you give to `Telescope.dump()`
+- the values that you give to `Telescope.dump()`, and your own entries (`Telescope.record`)
 
 Each entry has a batch id. The queries, logs and exceptions of a request (or of a job or a task) have the id of that request. The page of the request shows them.
 
@@ -74,7 +74,8 @@ The buttons send a `POST`. A `POST` from another site gets `403`: the dashboard 
 Telescope replaces these values with `********` before it writes them:
 
 - the values of the hidden fields in the query string of a request URL and of an HTTP client URL. A key like `user[password]` or `password[]` is hidden when one of its parts is a hidden field. A key that Telescope can not decode is hidden too.
-- the hidden columns of a model (`hidden`) in the changes of an update
+- the hidden columns of a model (`hidden`) in the changes of an update, and in a model that a controller gives or that you dump (Telescope stores its `toJson()`)
+- the fragment of a URL (the part after `#`, for example `#access_token=...`)
 - the part after `session:`, `rate_limit:` and `auth:throttle:` in a cache key or a Redis key (`hiddenKeyPrefixes`). Telescope does not write the value of such a key. Thus a session id and the data of a session never go into the tables.
 - the headers of `hiddenHeaders`: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-csrf-token`, `x-xsrf-token` and `x-api-key`
 - the fields of `hiddenFields`, at all depths of the input, the session, the answer, the cache values, the log data and the query values: `password`, `password_confirmation`, `current_password`, `token`, `access_token`, `refresh_token`, `secret`, `client_secret`, `api_key`, `_token` and `csrf_token`
@@ -158,7 +159,7 @@ TelescopeConfig(
 
 `filter` and `tag` get the entry before Telescope hides the secrets and cuts the long values. An entry that `filter` drops is never encoded. Do not log or send the content of an entry from these functions.
 
-With `filterBatch`, the entries of a request, a job or a task stay in memory until it ends. A batch that does not end within one minute (for example a stream that stays open, or a job that crashed) goes through the filter with the entries that it has. Then the filter gets all of them. When these entries fill `maxBufferBytes`, Telescope filters the oldest open batch early, with the entries that it has at that time. An entry that comes after the end of its batch (for example the `processed` entry of a job) does not go through `filterBatch`.
+With `filterBatch`, the entries of a request, a job or a task stay in memory until it ends. The tags of `tag` are on the entries before `filterBatch` gets them. A batch that does not end within one minute (for example a stream that stays open, or a job that crashed) goes through the filter with the entries that it has. Then the filter gets all of them. When these entries fill `maxBufferBytes`, Telescope filters the oldest open batch early, with the entries that it has at that time. An entry that comes after the end of its batch (for example the `processed` entry of a job) does not go through `filterBatch`.
 
 ## Your own entries
 
@@ -185,7 +186,7 @@ class PaymentEntry extends TelescopeEntry {
 Telescope.record(PaymentEntry(order.id, 1200));
 ```
 
-Telescope hides the hidden fields and cuts the long values of your entry, the same as for its own entries.
+Telescope hides the hidden fields and cuts the long values of your entry, the same as for its own entries. The `EventWatcher` of `defaultWatchers()` turns on the Events page for the type `event`. If you give your own `watchers` list, add `EventWatcher()` to it.
 
 ## Cleanup
 
@@ -215,8 +216,8 @@ A URL that is not valid, or a `DB_CONNECTION` that is not `sqlite`, `postgres` o
 - Telescope does not record its own queries. It does not record the requests to the dashboard and to `ignorePaths`, and it does not record what runs inside them (for example the queries of an auth middleware).
 - Each isolate records and writes by itself. A queue worker in another process writes to the same tables. The dashboard reads the tables. This works with `CoreFlags.isolateGroups` on and off.
 - In a queue worker or a scheduler process, Telescope records only inside a job or a task. The queries of an idle worker are not recorded.
-- When the app stops, Telescope writes the entries that wait in memory. It waits at most 5 seconds for this write, so a database that does not answer does not stop the shutdown.
-- A hook with one slot (`Scheduler.around`, `Notification.sentListener`, `RedisConnection.commandListener`, `DoxHttpClient.requestListener`, `ViewEngine.renderListener`, `Inertia.renderListener`) keeps the function that the app put there before. Telescope calls it too, and puts it back when Telescope stops. It writes them before `SqlQueryBuilder.close()` closes the database pools, also when the ORM provider shuts down first.
+- When the app stops, Telescope records the last requests and writes the entries that wait in memory. It writes them before `SqlQueryBuilder.close()` closes the database pools, also when the ORM provider shuts down first. After that, Telescope writes nothing. It waits at most 5 seconds, so a database that does not answer does not stop the shutdown.
+- A hook with one slot (`Scheduler.around`, `Notification.sentListener`, `RedisConnection.commandListener`, `DoxHttpClient.requestListener`, `ViewEngine.renderListener`, `Inertia.renderListener`) keeps the function that the app put there before, and Telescope calls it too. Telescope puts its function in once in each isolate. The function stays when Telescope stops, and then records nothing. Thus another tool can put its own function around it.
 - A request entry has the `isolate` that served it, and `isolate_group` is true when `CoreFlags.isolateGroups` is on.
 
 ## Dumps

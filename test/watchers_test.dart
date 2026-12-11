@@ -11,6 +11,7 @@ import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_queue/dox_queue.dart';
 import 'package:dox_scheduler/dox_scheduler.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/store.dart';
 import 'package:dox_view/dox_view.dart';
 import 'package:ioredis/ioredis.dart';
 import 'package:test/test.dart';

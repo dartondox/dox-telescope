@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:dox_orm/dox_orm.dart' show Model;
+
 /// Makes the content of an entry safe to store. Not exported.
 ///
 /// - JSON values only: other objects become their text.
@@ -74,6 +76,8 @@ class Shaper {
     if (value is String) return _text(value);
     if (depth > 12) return _text('[too deep]');
     if (value is Map) return _map(value, depth);
+    // its own JSON: toJson() leaves out the hidden columns
+    if (value is Model) return _map(value.toJson(), depth);
     if (value is Iterable) return _list(value, depth);
     if (value is DateTime) return _text(value.toIso8601String());
     return _text('$value');
@@ -163,6 +167,8 @@ class Shaper {
       n += size;
       end += size == 4 ? 2 : 1;
     }
+    // a lone high surrogate at the end counts as a pair
+    if (end > text.length) end = text.length;
     return '${text.substring(0, end)}... (${total - n} more bytes)';
   }
 }

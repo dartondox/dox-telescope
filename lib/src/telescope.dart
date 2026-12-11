@@ -32,14 +32,13 @@ class Telescope {
   /// true after [start] with an enabled config
   static bool get isOn => _recorder != null;
 
-  /// the store of the tables, on the connection of the config
-  static TelescopeStore get store => TelescopeStore(_config?.connection);
-
   /// Start the watchers of [config] in this isolate. Nothing happens when
   /// `config.enabled` is false.
-  /// [store] is for tests: it replaces the store of the recorder.
-  static void start(TelescopeConfig config, {TelescopeStore? store}) {
-    stopWatchers();
+  static void start(TelescopeConfig config) =>
+      _start(config, TelescopeStore(config.connection));
+
+  static void _start(TelescopeConfig config, TelescopeStore store) {
+    _stopWatchers();
     if (!config.enabled) {
       _config = null;
       return;
@@ -51,10 +50,10 @@ class Telescope {
     _hiddenHeaders = <String>[
       for (String h in config.hiddenHeaders) h.toLowerCase(),
     ];
-    _recorder = Recorder(config, store ?? TelescopeStore(config.connection));
+    _recorder = Recorder(config, store);
     _types = <EntryType>{for (Watcher w in config.watchers) w.type};
     // the ORM provider may close the pools before this provider shuts
-    // down: write what is left first
+    // down: write what is left first, then write no more
     SqlQueryBuilder.beforeClose(_flushForClose);
     for (Watcher watcher in config.watchers) {
       watcher.start();
@@ -69,23 +68,40 @@ class Telescope {
     }
   }
 
-  /// Stop the watchers and write what is left.
-  /// how long [stop] waits for the last write
+  /// how long [stop] waits for the last records and the last write
   static const Duration stopTimeout = Duration(seconds: 5);
 
+  /// the records that wait for a zero delay timer, eg. a request
+  static final Set<Future<void>> _pending = <Future<void>>{};
+
+  /// Stop the watchers and write what is left. It waits at most
+  /// [stopTimeout]: a hung database must not block the shutdown.
   static Future<void> stop() async {
     Recorder? recorder = _recorder;
-    stopWatchers();
-    _config = null;
-    // a hung database must not block the shutdown of the app
-    await recorder?.flush().timeout(stopTimeout, onTimeout: () {});
+    Future<void> last() async {
+      // the records that wait for a timer, eg. the last request
+      await Future.wait(List<Future<void>>.of(_pending));
+      _stopWatchers(close: false);
+      _config = null;
+      await recorder?.close();
+    }
+
+    await last().timeout(
+      stopTimeout,
+      onTimeout: () {
+        _stopWatchers(close: false);
+        _config = null;
+        recorder?.cancel();
+      },
+    );
+    SqlQueryBuilder.removeBeforeClose(_flushForClose);
   }
 
-  static void stopWatchers() {
+  static void _stopWatchers({bool close = true}) {
     for (Watcher watcher in _config?.watchers ?? const <Watcher>[]) {
       watcher.stop();
     }
-    _recorder?.cancel();
+    if (close) _recorder?.cancel();
     _recorder = null;
     _types = <EntryType>{};
   }
@@ -129,7 +145,7 @@ class Telescope {
   /// new id when it is not given). End it with [endBatch]. The watchers
   /// of requests, jobs and tasks call both.
   static R runInBatch<R>(R Function() body, {String? batchId}) {
-    String id = batchId ?? IncomingEntry.newId();
+    String id = batchId ?? newEntryId();
     _recorder?.openBatch(id);
     return runZoned(body, zoneValues: <Object, Object>{_batchKey: id});
   }
@@ -146,11 +162,17 @@ class Telescope {
     return runZoned(body, zoneValues: <Object, Object>{_ownKey: true});
   }
 
-  static Future<void> _flushForClose() async =>
-      _recorder?.flush().timeout(stopTimeout, onTimeout: () {});
+  /// the pools close: write what is left, then write no more (a write
+  /// would open a pool again)
+  static Future<void> _flushForClose() async {
+    Recorder? recorder = _recorder;
+    if (recorder == null) return;
+    await recorder.close().timeout(stopTimeout, onTimeout: recorder.cancel);
+  }
 
-  /// Write the entries in memory now.
-  static Future<void> flush() async => _recorder?.flush();
+  /// Write the entries in memory now. The batches that still run (with
+  /// `filterBatch`) stay in memory until they end.
+  static Future<void> flush() async => _recorder?.flush(held: false);
 
   /// what hidden values are stored as
   static const String hidden = Shaper.hidden;
@@ -189,28 +211,60 @@ void recordContent(
       content,
       tags: <String>[...?tags],
       familyHash: familyHash,
-      batchId: batch ?? IncomingEntry.newId(),
+      batchId: batch ?? newEntryId(),
     );
+    // the tags first, once: the filters and the batch filter see them
+    recorder.tag(entry);
+    EntryState state = stateOf(entry);
     if (config.filterBatch == null) {
       // the filter first: an entry it drops is never shaped or encoded
-      recorder.tag(entry);
       bool? wanted = recorder.wanted(entry);
       if (wanted == false) return;
       // null: the state is old; the write filters it
-      entry.filtered = wanted == true;
+      state.filtered = wanted == true;
     }
     Shaper shaper = Shaper(
       hiddenFields: Telescope._hiddenFields,
       maxValueBytes: config.maxContentBytes,
       maxEntryBytes: config.maxEntryBytes,
     );
-    entry.content = shaper.shape(content);
-    entry.json = shaper.json;
-    entry.size = shaper.used;
+    Map<String, Object?> shaped = shaper.shape(content);
+    state.json = shaper.json;
+    // a filter still runs on it later: keep the map; else the JSON only
+    bool keepMap = !state.filtered;
+    state.content = keepMap ? shaped : const <String, Object?>{};
+    // the memory it keeps, about: the object, its id and tags, the JSON
+    // text (UTF-16) and, when kept, the map
+    state.size =
+        entryOverhead + 2 * shaper.used + (keepMap ? 3 * shaper.used : 0);
     recorder.add(entry);
   } catch (_) {
     // dropped
   }
+}
+
+/// the bytes of memory that one entry needs besides its JSON, about
+const int entryOverhead = 512;
+
+/// start with [store], for tests. Not exported.
+void startTelescopeWith(TelescopeConfig config, TelescopeStore store) =>
+    Telescope._start(config, store);
+
+/// Run [record] in a zero delay timer of the root zone (after the answer
+/// is on its way). `Telescope.stop` waits for it. Not exported.
+void recordLater(void Function() record) {
+  Completer<void> done = Completer<void>();
+  Telescope._pending.add(done.future);
+  Zone.root.createTimer(Duration.zero, () {
+    try {
+      record();
+    } catch (_) {
+      // a record never breaks the app
+    } finally {
+      Telescope._pending.remove(done.future);
+      done.complete();
+    }
+  });
 }
 
 /// the recorder of this isolate, for the dashboard. Not exported.
@@ -229,7 +283,9 @@ Map<String, Object?> hideHeaders(Map<String, Object?> headers) {
 /// and no user info. A key like `user[password]` or `password[]` is
 /// hidden when one of its parts is a hidden field. Not exported.
 String maskUri(Uri uri) {
-  Uri out = uri.userInfo.isEmpty ? uri : uri.replace(userInfo: '');
+  // no user info, no fragment (`#access_token=...` of a redirect)
+  Uri out = (uri.userInfo.isEmpty ? uri : uri.replace(userInfo: ''))
+      .removeFragment();
   if (!out.hasQuery) return '$out';
   bool any = false;
   String query = out.query

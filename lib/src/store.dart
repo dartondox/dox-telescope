@@ -99,7 +99,7 @@ class TelescopeStore {
             'batch_id': e.batchId,
             'family_hash': e.familyHash,
             'type': e.type.slug,
-            'content': e.json ?? encoder.convert(e.content),
+            'content': stateOf(e).json ?? encoder.convert(e.content),
             'created_at': e.createdAt,
           },
       ]);

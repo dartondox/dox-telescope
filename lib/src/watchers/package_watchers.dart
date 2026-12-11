@@ -24,29 +24,30 @@ import 'core_watchers.dart';
 /// the key of [model], or null
 Object? _keyOf(Object? model) => model is Model ? model.tempIdValue : null;
 
+// The hooks with one slot (`Scheduler.around` and the listeners of the
+// notifications, Redis, the HTTP client, the views and Inertia) get the
+// wrapper of Telescope once per isolate. It stays when Telescope stops
+// and checks `Telescope.watches`, and it always calls the function that
+// was there before. So a tool that wraps it after Telescope keeps
+// working, and nothing is recorded twice after a restart. A new wrapper
+// is put in only when the slot was emptied (null).
+
 /// Records each check of the `Gate` of dox_auth: ability, result and
-/// user. Uses `Gate.after`.
+/// user. Uses `Gate.after`; [stop] removes the hook.
 class GateWatcher extends Watcher {
   @override
   EntryType get type => EntryType.gate;
 
-  static int _generation = 0;
-
-  /// Gate has no way to remove a hook, and `Gate.flush()` drops all. So
-  /// each start adds a hook of a new generation; the ones of an older
-  /// start do nothing. No check is recorded twice.
   @override
   void start() {
-    int mine = ++_generation;
-    Gate.after<Object?>((Object? user, String ability, GateResponse res) {
-      if (mine == _generation) onCheck(user, ability, res);
-    });
+    Gate.removeAfter<Object?>(_onCheck);
+    Gate.after<Object?>(_onCheck);
   }
 
   @override
-  void stop() {}
+  void stop() => Gate.removeAfter<Object?>(_onCheck);
 
-  static void onCheck(Object? user, String ability, GateResponse res) {
+  static void _onCheck(Object? user, String ability, GateResponse res) {
     if (!Telescope.watches(EntryType.gate)) return;
     Object? id = _keyOf(user);
     String result = res.allowed ? 'allowed' : 'denied';
@@ -79,17 +80,17 @@ class MailWatcher extends Watcher {
   static final Expando<bool> _seen = Expando<bool>('telescope mail');
 
   @override
-  void start() => Mail.onSent(onSent);
+  void start() => Mail.onSent(_onSent);
 
   @override
-  void boot() => Mail.onSent(onSent);
+  void boot() => Mail.onSent(_onSent);
 
   // ponytail: Mail has no way to remove one hook; it stays and checks
   // Telescope.watches
   @override
   void stop() {}
 
-  static void onSent(SentMessage sent) {
+  static void _onSent(SentMessage sent) {
     if (!Telescope.watches(EntryType.mail) || _seen[sent] == true) return;
     _seen[sent] = true;
     String list(List<Address> a) => a.map(_address).join(', ');
@@ -114,35 +115,33 @@ class MailWatcher extends Watcher {
       a.name == null ? a.email : '${a.name} <${a.email}>';
 }
 
-/// Records each notification of dox_mailer, per channel.
+/// Records each notification of dox_mailer, per channel. Uses
+/// `Notification.sentListener`, and still calls the listener that was
+/// there.
 class NotificationWatcher extends Watcher {
   @override
   EntryType get type => EntryType.notification;
 
-  NotificationListener? _previous;
-  NotificationListener? _installed;
+  static bool _put = false;
 
-  /// the listener that was there is kept and still called
   @override
   void start() {
-    if (_installed != null && Notification.sentListener == _installed) return;
-    NotificationListener? previous = _previous = Notification.sentListener;
-    Notification.sentListener = _installed =
+    if (_put && Notification.sentListener != null) return;
+    _put = true;
+    NotificationListener? previous = Notification.sentListener;
+    Notification.sentListener =
         (Object who, Notification n, NotificationChannel c, Object? error) {
           previous?.call(who, n, c, error);
-          onSent(who, n, c, error);
+          if (Telescope.watches(EntryType.notification)) {
+            _onSent(who, n, c, error);
+          }
         };
   }
 
   @override
-  void stop() {
-    if (Notification.sentListener == _installed) {
-      Notification.sentListener = _previous;
-    }
-    _installed = null;
-  }
+  void stop() {}
 
-  static void onSent(
+  static void _onSent(
     Object notifiable,
     Notification notification,
     NotificationChannel channel,
@@ -167,31 +166,26 @@ class NotificationWatcher extends Watcher {
 }
 
 /// Records each run of a task of dox_scheduler: name, expression,
-/// outcome and time. Each run is a batch, so its queries and logs show
-/// on its page. Uses `Scheduler.around`.
+/// outcome, time and error. Each run is a batch, so its queries and logs
+/// show on its page. Uses `Scheduler.around`; an `around` that was there
+/// runs inside the one of Telescope.
 class ScheduleWatcher extends Watcher {
   @override
   EntryType get type => EntryType.schedule;
 
-  TaskAround? _previous;
-  TaskAround? _installed;
+  static bool _put = false;
 
-  /// an `around` that was there runs inside the one of Telescope
   @override
   void start() {
-    if (_installed != null && Scheduler.around == _installed) return;
-    TaskAround? previous = _previous = Scheduler.around;
-    Scheduler.around = _installed = previous == null
-        ? around
-        : (ScheduledTask task, TaskRun run) =>
-              around(task, () => previous(task, run));
+    if (_put && Scheduler.around != null) return;
+    _put = true;
+    TaskAround? previous = Scheduler.around;
+    Scheduler.around = (ScheduledTask task, TaskRun run) =>
+        _around(task, previous == null ? run : () => previous(task, run));
   }
 
   @override
-  void stop() {
-    if (Scheduler.around == _installed) Scheduler.around = _previous;
-    _installed = null;
-  }
+  void stop() {}
 
   /// the error of each failed run, by batch
   static final Map<String, String> _errors = <String, String>{};
@@ -199,32 +193,35 @@ class ScheduleWatcher extends Watcher {
   /// the tasks that have the failure hook of Telescope
   static final Expando<bool> _hooked = Expando<bool>('telescope task');
 
-  static Future<TaskOutcome> around(ScheduledTask task, TaskRun run) async {
-    if (!Telescope.isOn) return run();
+  static Future<TaskOutcome> _around(ScheduledTask task, TaskRun run) async {
+    if (!Telescope.watches(EntryType.schedule)) return run();
     if (_hooked[task] != true) {
       _hooked[task] = true;
       task.failureHooks.add(_failed);
     }
-    String batch = IncomingEntry.newId();
+    String batch = newEntryId();
     Stopwatch watch = Stopwatch()..start();
-    TaskOutcome outcome = await Telescope.runInBatch(run, batchId: batch);
+    TaskOutcome? outcome;
     try {
+      TaskOutcome result = await Telescope.runInBatch(run, batchId: batch);
+      outcome = result;
+      return result;
+    } finally {
+      // also when a chained around threw: the batch always ends
       recordContent(
         EntryType.schedule,
         <String, Object?>{
           'name': task.name,
           'expression': task.expression.expression,
-          'outcome': outcome.name,
+          'outcome': outcome?.name ?? TaskOutcome.failed.name,
           'duration': watch.elapsedMicroseconds / 1000,
           'error': _errors.remove(batch),
         },
-        tags: <String>[if (outcome == TaskOutcome.failed) 'failed'],
+        tags: <String>[if (outcome != TaskOutcome.ran) 'failed'],
         batchId: batch,
       );
-    } finally {
       Telescope.endBatch(batch);
     }
-    return outcome;
   }
 
   /// the failure hook: it runs in the batch of the run
@@ -232,23 +229,23 @@ class ScheduleWatcher extends Watcher {
     String? batch = Telescope.currentBatchId;
     if (batch == null) return;
     _errors[batch] = Telescope.cut('$error');
-    ExceptionWatcher.record(error, stack);
+    recordException(error, stack);
   }
 }
 
-/// Records the cache calls of dox_cache: hit, missed, set and forget,
-/// with the key and the value. Uses `CacheStore.listen`.
+/// Records the cache calls of dox_cache: hit, missed, set, forget and
+/// flush, with the key and the value. Uses `CacheStore.listen`.
 class CacheWatcher extends Watcher {
   @override
   EntryType get type => EntryType.cache;
 
   @override
-  void start() => CacheStore.listen(onCache);
+  void start() => CacheStore.listen(_onCache);
 
   @override
-  void stop() => CacheStore.removeListener(onCache);
+  void stop() => CacheStore.removeListener(_onCache);
 
-  static void onCache(CacheEvent e) {
+  static void _onCache(CacheEvent e) {
     if (Telescope.isOwnWork) return;
     // a session, a rate limit counter, a login throttle: no id, no value
     String? masked = hiddenKey(e.key);
@@ -275,143 +272,132 @@ class ModelWatcher extends Watcher {
   EntryType get type => EntryType.model;
 
   @override
-  void start() => Model.listenEvents(onEvent);
+  void start() => Model.listenEvents(recordModelEvent);
 
   @override
-  void stop() => Model.removeEventListener(onEvent);
-
-  static const Set<ModelEvent> _kept = <ModelEvent>{
-    ModelEvent.created,
-    ModelEvent.updated,
-    ModelEvent.deleted,
-    ModelEvent.restored,
-    ModelEvent.forceDeleted,
-  };
-
-  static void onEvent(ModelEvent event, Model<dynamic> model) {
-    if (!_kept.contains(event) || Telescope.isOwnWork) return;
-    String name = '${model.runtimeType}';
-    Object? key = model.tempIdValue;
-    recordContent(
-      EntryType.model,
-      <String, Object?>{
-        'summary': '$name:$key ${event.name}',
-        'model': name,
-        'key': key?.toString(),
-        'action': event.name,
-        // a new row: its columns (hidden ones stay out); an update: the
-        // changed columns
-        'changes': switch (event) {
-          ModelEvent.created => model.toJson(),
-          // the hidden columns of the model (eg. a remember token) stay out
-          ModelEvent.updated => <String, Object?>{
-            for (MapEntry<String, dynamic> e in model.getChanges().entries)
-              if (!model.hidden.contains(e.key)) e.key: e.value,
-          },
-          _ => null,
-        },
-      },
-      tags: <String>[name, '$name:$key'],
-    );
-  }
+  void stop() => Model.removeEventListener(recordModelEvent);
 }
 
-/// Records each Redis command of ioredis with its time. The values of
-/// `AUTH` are hidden. Uses `RedisConnection.commandListener`.
+const Set<ModelEvent> _keptModelEvents = <ModelEvent>{
+  ModelEvent.created,
+  ModelEvent.updated,
+  ModelEvent.deleted,
+  ModelEvent.restored,
+  ModelEvent.forceDeleted,
+};
+
+/// record [event] of [model]. Not exported.
+void recordModelEvent(ModelEvent event, Model<dynamic> model) {
+  if (!_keptModelEvents.contains(event) || Telescope.isOwnWork) return;
+  String name = '${model.runtimeType}';
+  Object? key = model.tempIdValue;
+  recordContent(
+    EntryType.model,
+    <String, Object?>{
+      'summary': '$name:$key ${event.name}',
+      'model': name,
+      'key': key?.toString(),
+      'action': event.name,
+      // a new row: its columns (toJson() leaves the hidden ones out); an
+      // update: the changed columns, without the hidden ones
+      'changes': switch (event) {
+        ModelEvent.created => model.toJson(),
+        ModelEvent.updated => <String, Object?>{
+          for (MapEntry<String, dynamic> e in model.getChanges().entries)
+            if (!model.hidden.contains(e.key)) e.key: e.value,
+        },
+        _ => null,
+      },
+    },
+    tags: <String>[name, '$name:$key'],
+  );
+}
+
+/// Records each Redis command of ioredis with its time. Secrets are
+/// hidden. Uses `RedisConnection.commandListener`, and still calls the
+/// listener that was there.
 class RedisWatcher extends Watcher {
   @override
   EntryType get type => EntryType.redis;
 
-  RedisCommandListener? _previous;
-  RedisCommandListener? _installed;
+  static bool _put = false;
 
-  /// the listener that was there is kept and still called
   @override
   void start() {
-    if (_installed != null && RedisConnection.commandListener == _installed) {
-      return;
-    }
-    RedisCommandListener? previous = _previous =
-        RedisConnection.commandListener;
-    RedisConnection.commandListener = _installed =
-        (List<Object> command, Duration elapsed) {
-          previous?.call(command, elapsed);
-          onCommand(command, elapsed);
-        };
+    if (_put && RedisConnection.commandListener != null) return;
+    _put = true;
+    RedisCommandListener? previous = RedisConnection.commandListener;
+    RedisConnection.commandListener = (List<Object> command, Duration time) {
+      previous?.call(command, time);
+      if (Telescope.watches(EntryType.redis)) _onCommand(command, time);
+    };
   }
 
   @override
-  void stop() {
-    if (RedisConnection.commandListener == _installed) {
-      RedisConnection.commandListener = _previous;
-    }
-    _installed = null;
-  }
+  void stop() {}
 
-  static void onCommand(List<Object> command, Duration elapsed) {
+  static void _onCommand(List<Object> command, Duration elapsed) {
     if (Telescope.isOwnWork || command.isEmpty) return;
-    String text = shown(command);
+    String text = redisShown(command);
     recordContent(EntryType.redis, <String, Object?>{
       'summary': text,
       'command': text,
       'time': elapsed.inMicroseconds / 1000,
     });
   }
-
-  /// [command] as text, with no secret: the passwords of `AUTH`,
-  /// `HELLO`, `MIGRATE`, `CONFIG SET` and `ACL SETUSER`, and the values
-  /// of a command on a hidden key
-  static String shown(List<Object> command) {
-    List<String> parts = <String>[for (Object p in command) '$p'];
-    String name = parts.first.toUpperCase();
-    String hide = Telescope.hidden;
-    if (name == 'AUTH' || name == 'HELLO') return '$name $hide';
-    if (name == 'ACL' && parts.length > 1) {
-      return '$name ${parts[1].toUpperCase()} $hide';
-    }
-    if (name == 'CONFIG' && parts.length > 1) {
-      if (parts[1].toUpperCase() == 'SET') return '$name SET $hide';
-    }
-    if (name == 'MIGRATE') {
-      int auth = parts.indexWhere(
-        (String p) => p.toUpperCase() == 'AUTH' || p.toUpperCase() == 'AUTH2',
-      );
-      if (auth > 0) return '${parts.sublist(0, auth + 1).join(' ')} $hide';
-    }
-    bool secret = false;
-    List<String> out = <String>[parts.first];
-    for (String part in parts.skip(1)) {
-      String? masked = hiddenKey(part);
-      if (masked != null) secret = true;
-      out.add(masked ?? part);
-    }
-    if (!secret) return out.join(' ');
-    // a hidden key: show the keys, never a value
-    return <String>[
-      out.first,
-      for (String part in out.skip(1)) part.endsWith(hide) ? part : hide,
-    ].join(' ');
-  }
 }
 
-/// Records each request of dox_http_client: method, url, status and
-/// time. Uses `DoxHttpClient.requestListener`.
+/// [command] as text, with no secret: the passwords of `AUTH`, `HELLO`,
+/// `MIGRATE`, `CONFIG SET` and `ACL SETUSER`, and the values of a
+/// command on a hidden key. Not exported.
+String redisShown(List<Object> command) {
+  List<String> parts = <String>[for (Object p in command) '$p'];
+  String name = parts.first.toUpperCase();
+  String hide = Telescope.hidden;
+  if (name == 'AUTH' || name == 'HELLO') return '$name $hide';
+  if (name == 'ACL' && parts.length > 1) {
+    return '$name ${parts[1].toUpperCase()} $hide';
+  }
+  if (name == 'CONFIG' && parts.length > 1) {
+    if (parts[1].toUpperCase() == 'SET') return '$name SET $hide';
+  }
+  if (name == 'MIGRATE') {
+    int auth = parts.indexWhere(
+      (String p) => p.toUpperCase() == 'AUTH' || p.toUpperCase() == 'AUTH2',
+    );
+    if (auth > 0) return '${parts.sublist(0, auth + 1).join(' ')} $hide';
+  }
+  bool secret = false;
+  List<String> out = <String>[parts.first];
+  for (String part in parts.skip(1)) {
+    String? masked = hiddenKey(part);
+    if (masked != null) secret = true;
+    out.add(masked ?? part);
+  }
+  if (!secret) return out.join(' ');
+  // a hidden key: show the keys, never a value
+  return <String>[
+    out.first,
+    for (String part in out.skip(1)) part.endsWith(hide) ? part : hide,
+  ].join(' ');
+}
+
+/// Records each request of dox_http_client: method, url, status, time,
+/// headers (hidden ones hidden) and the size of the answer. Uses
+/// `DoxHttpClient.requestListener`, and still calls the listener that was
+/// there.
 class HttpClientWatcher extends Watcher {
   @override
   EntryType get type => EntryType.httpClient;
 
-  DoxHttpRequestListener? _previous;
-  DoxHttpRequestListener? _installed;
+  static bool _put = false;
 
-  /// the listener that was there is kept and still called
   @override
   void start() {
-    if (_installed != null && DoxHttpClient.requestListener == _installed) {
-      return;
-    }
-    DoxHttpRequestListener? previous = _previous =
-        DoxHttpClient.requestListener;
-    DoxHttpClient.requestListener = _installed =
+    if (_put && DoxHttpClient.requestListener != null) return;
+    _put = true;
+    DoxHttpRequestListener? previous = DoxHttpClient.requestListener;
+    DoxHttpClient.requestListener =
         (
           String method,
           Uri url,
@@ -420,19 +406,16 @@ class HttpClientWatcher extends Watcher {
           Duration time,
         ) {
           previous?.call(method, url, headers, response, time);
-          onRequest(method, url, headers, response, time);
+          if (Telescope.watches(EntryType.httpClient)) {
+            _onRequest(method, url, headers, response, time);
+          }
         };
   }
 
   @override
-  void stop() {
-    if (DoxHttpClient.requestListener == _installed) {
-      DoxHttpClient.requestListener = _previous;
-    }
-    _installed = null;
-  }
+  void stop() {}
 
-  static void onRequest(
+  static void _onRequest(
     String method,
     Uri url,
     Map<String, String> headers,
@@ -469,78 +452,62 @@ class HttpClientWatcher extends Watcher {
 }
 
 /// Records each page render of dox_view: the template name and the
-/// names of its data. Uses `ViewEngine.renderListener`.
+/// names of its data. Uses `ViewEngine.renderListener`, and still calls
+/// the listener that was there.
 class ViewWatcher extends Watcher {
   @override
   EntryType get type => EntryType.view;
 
-  ViewRenderListener? _previous;
-  ViewRenderListener? _installed;
+  static bool _put = false;
 
-  /// the listener that was there is kept and still called
   @override
   void start() {
-    if (_installed != null && ViewEngine.renderListener == _installed) return;
-    ViewRenderListener? previous = _previous = ViewEngine.renderListener;
-    ViewEngine.renderListener = _installed =
-        (String name, Map<String, Object?> data) {
-          previous?.call(name, data);
-          onRender(name, data);
-        };
+    if (_put && ViewEngine.renderListener != null) return;
+    _put = true;
+    ViewRenderListener? previous = ViewEngine.renderListener;
+    ViewEngine.renderListener = (String name, Map<String, Object?> data) {
+      previous?.call(name, data);
+      if (Telescope.watches(EntryType.view)) {
+        recordContent(EntryType.view, <String, Object?>{
+          'summary': name,
+          'name': name,
+          'data': data.keys.toList(),
+        });
+      }
+    };
   }
 
   @override
-  void stop() {
-    if (ViewEngine.renderListener == _installed) {
-      ViewEngine.renderListener = _previous;
-    }
-    _installed = null;
-  }
-
-  static void onRender(String name, Map<String, Object?> data) {
-    recordContent(EntryType.view, <String, Object?>{
-      'summary': name,
-      'name': name,
-      'data': data.keys.toList(),
-    });
-  }
+  void stop() {}
 }
 
 /// Records each page of dox_inertia: the component and the names of
-/// its props. Uses `Inertia.renderListener`.
+/// its props. Uses `Inertia.renderListener`, and still calls the
+/// listener that was there.
 class InertiaWatcher extends Watcher {
   @override
   EntryType get type => EntryType.view;
 
-  InertiaRenderListener? _previous;
-  InertiaRenderListener? _installed;
+  static bool _put = false;
 
-  /// the listener that was there is kept and still called
   @override
   void start() {
-    if (_installed != null && Inertia.renderListener == _installed) return;
-    InertiaRenderListener? previous = _previous = Inertia.renderListener;
-    Inertia.renderListener = _installed =
-        (String component, List<String> props) {
-          previous?.call(component, props);
-          onRender(component, props);
-        };
+    if (_put && Inertia.renderListener != null) return;
+    _put = true;
+    InertiaRenderListener? previous = Inertia.renderListener;
+    Inertia.renderListener = (String component, List<String> props) {
+      previous?.call(component, props);
+      if (Telescope.watches(EntryType.view)) {
+        recordContent(EntryType.view, <String, Object?>{
+          'summary': 'Inertia: $component',
+          'name': component,
+          'inertia': true,
+          'data': props,
+        });
+      }
+    };
   }
 
   @override
-  void stop() {
-    if (Inertia.renderListener == _installed) {
-      Inertia.renderListener = _previous;
-    }
-    _installed = null;
-  }
-
-  static void onRender(String component, List<String> props) {
-    recordContent(EntryType.view, <String, Object?>{
-      'summary': 'Inertia: $component',
-      'name': component,
-      'inertia': true,
-      'data': props,
-    });
-  }
+  void stop() {}
 }

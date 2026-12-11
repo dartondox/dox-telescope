@@ -5,6 +5,8 @@ import 'package:dox_core/router/route_data.dart';
 import 'package:dox_core/testing.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/entry.dart';
+import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/recorder.dart';
 import 'package:dox_telescope/src/shaper.dart';
 import 'package:test/test.dart';
@@ -217,7 +219,7 @@ void main() {
           'sql': "SELECT '<b>' -- ünï",
           'n': 1.5,
           'list': <Object?>[1, null, true],
-        }, familyHash: IncomingEntry.hash('x'));
+        }, familyHash: hashText('x'));
         await store.insert(<IncomingEntry>[e]);
         StoredEntry s = (await store.find(e.uuid))!;
         expect(s.content, e.content);

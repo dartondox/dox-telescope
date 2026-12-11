@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show ProcessInfo;
 
 import 'package:dox_core/dox_core.dart';
+import 'package:dox_orm/dox_orm.dart' show Model;
 import 'package:dox_core/isolate/group_identity.dart';
 
 import '../entry.dart';
@@ -33,7 +34,7 @@ class RequestWatcher extends Watcher {
   void stop() {}
 
   /// true when [path] is the dashboard or an ignored path
-  static bool ignored(String path) {
+  static bool _ignored(String path) {
     List<String> paths = <String>[
       Telescope.config?.path ?? '/telescope',
       ...?Telescope.config?.ignorePaths,
@@ -47,8 +48,8 @@ class RequestWatcher extends Watcher {
   }
 
   /// record [req] and its answer [res]
-  void record(DoxRequest req, DoxResponse res, Duration time, String batch) {
-    int status = statusOf(res);
+  void _record(DoxRequest req, DoxResponse res, Duration time, String batch) {
+    int status = _statusOf(res);
     Object? userId;
     try {
       userId = req.auth?.id();
@@ -102,7 +103,7 @@ class RequestWatcher extends Watcher {
 
   /// the status the client gets. An error object as content is a 500,
   /// like the response handler sends it.
-  static int statusOf(DoxResponse res) {
+  static int _statusOf(DoxResponse res) {
     int? status = res.status;
     if (status != null) return status;
     Object? content = res.getContent();
@@ -123,7 +124,11 @@ class RequestWatcher extends Watcher {
     if (content == null) return null;
     // a JSON text is stored as JSON, so its hidden fields are hidden
     if (content is String) return _jsonOrText(content);
-    if (content is Map || content is List) return content;
+    // a map, a list, a model or a list of models: the shaper makes JSON
+    // of them, with the hidden fields hidden
+    if (content is Map || content is Iterable || content is Model) {
+      return content;
+    }
     if (content is Stream) return '[stream]';
     if (content is IHttpException) return content.toResponse();
     return Telescope.cut('$content');
@@ -157,11 +162,11 @@ class TelescopeMiddleware implements IDoxNextMiddleware {
   @override
   Future<DoxResponse> handle(DoxRequest req, Next next) async {
     if (!Telescope.isOn) return next();
-    if (RequestWatcher.ignored(req.uri.path)) {
+    if (RequestWatcher._ignored(req.uri.path)) {
       return Telescope.withoutRecording(next);
     }
     RequestWatcher? watcher = _watcher();
-    String batch = IncomingEntry.newId();
+    String batch = newEntryId();
     Stopwatch watch = Stopwatch()..start();
     DoxResponse res;
     try {
@@ -173,11 +178,9 @@ class TelescopeMiddleware implements IDoxNextMiddleware {
     Duration time = watch.elapsed;
     // after the answer is on its way: the record (input, answer, the
     // parse of a JSON text) never delays it
-    Zone.root.createTimer(Duration.zero, () {
+    recordLater(() {
       try {
-        watcher?.record(req, res, time, batch);
-      } catch (_) {
-        // a record never breaks the request
+        watcher?._record(req, res, time, batch);
       } finally {
         Telescope.endBatch(batch);
       }

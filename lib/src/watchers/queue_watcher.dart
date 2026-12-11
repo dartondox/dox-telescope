@@ -33,23 +33,23 @@ class JobWatcher extends Watcher {
     if (!JobMiddleware.global.contains(_middleware)) {
       JobMiddleware.global.add(_middleware);
     }
-    // QueueEvent has no removeListener, and `forgetListeners()` drops
-    // all. So each start adds new listeners of a new generation; the
-    // ones of an older start do nothing. No event is recorded twice.
-    int mine = ++_generation;
+    // one listener for each type; a second start does not add more, and
+    // after `QueueEvent.forgetListeners()` it is added again
     for (QueueEventType t in _events) {
-      QueueEvent.listen(t, (QueueEvent e) {
-        if (mine == _generation) onEvent(e);
-      });
+      QueueEvent.removeListener(t, _onEvent);
+      QueueEvent.listen(t, _onEvent);
     }
   }
 
-  static int _generation = 0;
-
   @override
-  void stop() => JobMiddleware.global.remove(_middleware);
+  void stop() {
+    JobMiddleware.global.remove(_middleware);
+    for (QueueEventType t in _events) {
+      QueueEvent.removeListener(t, _onEvent);
+    }
+  }
 
-  static void onEvent(QueueEvent e) {
+  static void _onEvent(QueueEvent e) {
     DoxJob? job = e.job;
     if (e.type == QueueEventType.processing) {
       if (job != null) _JobBatch.inWorker[job] = true;
@@ -62,17 +62,16 @@ class JobWatcher extends Watcher {
       if (error != null &&
           stack != null &&
           Telescope.watches(EntryType.exception)) {
-        ExceptionWatcher.record(
+        recordException(
           error,
           stack,
           batchId:
-              (job == null ? null : _JobBatch.batchOf[job]) ??
-              IncomingEntry.newId(),
+              (job == null ? null : _JobBatch.batchOf[job]) ?? newEntryId(),
         );
       }
       return;
     }
-    record(
+    _recordJob(
       job: job,
       name: e.name,
       id: e.id,
@@ -92,7 +91,7 @@ class JobWatcher extends Watcher {
 
   /// record one state of a job. A failed job is also an exception. It
   /// never throws.
-  static void record({
+  static void _recordJob({
     required String status,
     DoxJob? job,
     String? name,
@@ -138,12 +137,11 @@ class JobWatcher extends Watcher {
     // pending: the batch of the request (or job) that pushed it, or a
     // new one (a chain pushed by a worker outside a job)
     String batch = pending
-        ? Telescope.currentBatchId ?? IncomingEntry.newId()
-        : (job == null ? null : _JobBatch.batchOf[job]) ??
-              IncomingEntry.newId();
+        ? Telescope.currentBatchId ?? newEntryId()
+        : (job == null ? null : _JobBatch.batchOf[job]) ?? newEntryId();
     Stopwatch? watch = job == null ? null : _JobBatch.watchOf[job];
     if (status == 'failed' && error != null && stack != null) {
-      ExceptionWatcher.record(error, stack, batchId: batch);
+      recordException(error, stack, batchId: batch);
     }
     recordContent(
       EntryType.job,
@@ -204,7 +202,7 @@ class _JobBatch extends JobMiddleware {
   @override
   Future<void> handle(DoxJob job, JobNext next) async {
     if (!Telescope.isOn) return next();
-    String batch = IncomingEntry.newId();
+    String batch = newEntryId();
     batchOf[job] = batch;
     watchOf[job] = Stopwatch()..start();
     if (inWorker[job] == true) {
@@ -215,7 +213,7 @@ class _JobBatch extends JobMiddleware {
     try {
       await Telescope.runInBatch(next, batchId: batch);
     } catch (error, stack) {
-      JobWatcher.record(
+      JobWatcher._recordJob(
         job: job,
         status: 'failed',
         attempts: 1,
@@ -224,7 +222,7 @@ class _JobBatch extends JobMiddleware {
       );
       rethrow;
     }
-    JobWatcher.record(job: job, status: 'processed', attempts: 1);
+    JobWatcher._recordJob(job: job, status: 'processed', attempts: 1);
   }
 }
 
@@ -234,30 +232,30 @@ class BatchWatcher extends Watcher {
   @override
   EntryType get type => EntryType.batch;
 
-  static int _generation = 0;
+  static const List<QueueEventType> _events = <QueueEventType>[
+    QueueEventType.batchDispatched,
+    QueueEventType.batchFinished,
+    QueueEventType.batchFailed,
+    QueueEventType.batchCancelled,
+  ];
 
-  /// new listeners of a new generation at each start, see [JobWatcher]
+  /// one listener for each type, see [JobWatcher]
   @override
   void start() {
-    int mine = ++_generation;
-    void listener(QueueEvent e) {
-      if (mine == _generation) onEvent(e);
-    }
-
-    for (QueueEventType t in <QueueEventType>[
-      QueueEventType.batchDispatched,
-      QueueEventType.batchFinished,
-      QueueEventType.batchFailed,
-      QueueEventType.batchCancelled,
-    ]) {
-      QueueEvent.listen(t, listener);
+    for (QueueEventType t in _events) {
+      QueueEvent.removeListener(t, _onEvent);
+      QueueEvent.listen(t, _onEvent);
     }
   }
 
   @override
-  void stop() {}
+  void stop() {
+    for (QueueEventType t in _events) {
+      QueueEvent.removeListener(t, _onEvent);
+    }
+  }
 
-  static void onEvent(QueueEvent e) {
+  static void _onEvent(QueueEvent e) {
     Batch? batch = e.batch;
     if (batch == null || !Telescope.watches(EntryType.batch)) return;
     String status = switch (e.type) {
@@ -280,7 +278,7 @@ class BatchWatcher extends Watcher {
       },
       tags: <String>[status, if (status == 'failed') 'failed'],
       // the counting process may be a worker, outside any job
-      batchId: Telescope.currentBatchId ?? IncomingEntry.newId(),
+      batchId: Telescope.currentBatchId ?? newEntryId(),
     );
   }
 }
