@@ -205,8 +205,12 @@ class TelescopeDashboard {
     String? origin = req.header('origin');
     if (origin != null && origin != 'null') {
       Uri? uri = Uri.tryParse(origin);
-      return uri != null && uri.hasAuthority && uri.authority == req.host();
+      if (uri != null && uri.hasAuthority && uri.authority == req.host()) {
+        return true;
+      }
     }
+    // behind a proxy that changes `Host`, Origin and Host differ. The
+    // browser sets Sec-Fetch-Site itself; a page can not set it.
     return req.header('sec-fetch-site') == 'same-origin';
   }
 

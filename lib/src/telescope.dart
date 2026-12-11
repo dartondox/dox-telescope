@@ -213,32 +213,7 @@ void recordContent(
       familyHash: familyHash,
       batchId: batch ?? newEntryId(),
     );
-    // the tags first, once: the filters and the batch filter see them
-    recorder.tag(entry);
-    EntryState state = stateOf(entry);
-    if (config.filterBatch == null) {
-      // the filter first: an entry it drops is never shaped or encoded
-      bool? wanted = recorder.wanted(entry);
-      if (wanted == false) return;
-      // null: the state is old; the write filters it
-      state.filtered = wanted == true;
-    }
-    Shaper shaper = Shaper(
-      hiddenFields: Telescope._hiddenFields,
-      maxValueBytes: config.maxContentBytes,
-      maxEntryBytes: config.maxEntryBytes,
-    );
-    shaper.shape(content);
-    state.json = shaper.json;
-    // A filter still runs on it later: it gets the raw content, as
-    // documented, so that stays until the entry is decided. Else only
-    // the JSON stays.
-    bool keepRaw = !state.filtered;
-    state.content = keepRaw ? content : const <String, Object?>{};
-    // the memory it keeps, about: the object, its id and tags, the JSON
-    // text (UTF-16) and, until it is decided, the raw content
-    state.rawSize = keepRaw ? 3 * shaper.used : 0;
-    state.size = entryOverhead + 2 * shaper.used + state.rawSize;
+    if (!prepareEntry(entry, config, recorder)) return;
     recorder.add(entry);
   } catch (_) {
     // dropped
@@ -247,6 +222,60 @@ void recordContent(
 
 /// the bytes of memory that one entry needs besides its JSON, about
 const int entryOverhead = 512;
+
+/// Tag, filter (when it can), shape and size [entry] for [recorder].
+/// False when the entry is dropped. Not exported; the model test of the
+/// recorder uses it too.
+///
+/// The raw content stays until the entry is decided, so `filter` and
+/// `filterBatch` get it: it counts in the size as it is (not as its
+/// cut JSON). A raw content over [rawLimit] does not stay: `filter` runs
+/// on it now, and `filterBatch` gets the masked and cut content.
+bool prepareEntry(
+  IncomingEntry entry,
+  TelescopeConfig config,
+  Recorder recorder,
+) {
+  // the tags first, once: the filters and the batch filter see them
+  recorder.tag(entry);
+  EntryState state = stateOf(entry);
+  if (config.filterBatch == null) {
+    // the filter first: an entry it drops is never shaped or encoded
+    bool? wanted = recorder.wanted(entry);
+    if (wanted == false) return false;
+    // null: the state is old; the write filters it
+    state.filtered = wanted == true;
+  }
+  Map<String, Object?> raw = entry.content;
+  Shaper shaper = Shaper(
+    hiddenFields: Telescope._hiddenFields,
+    maxValueBytes: config.maxContentBytes,
+    maxEntryBytes: config.maxEntryBytes,
+    urlMask: maskUri,
+  );
+  Map<String, Object?> shaped = shaper.shape(raw);
+  state.json = shaper.json;
+  int json = 2 * shaper.used;
+  if (state.filtered) {
+    state.content = const <String, Object?>{};
+    state.rawSize = 0;
+  } else if (shaper.truncated || shaper.rawBytes > rawLimit(config)) {
+    // too big to keep: the entry filter runs now, on the raw entry; the
+    // batch filter later gets the shaped content
+    if (!recorder.passes(entry)) return false;
+    state.filtered = true;
+    state.content = shaped;
+    state.rawSize = 3 * shaper.used;
+  } else {
+    state.content = raw;
+    state.rawSize = shaper.rawBytes;
+  }
+  state.size = entryOverhead + json + state.rawSize;
+  return true;
+}
+
+/// the most raw content an entry keeps until it is decided, about
+int rawLimit(TelescopeConfig config) => 4 * config.maxEntryBytes;
 
 /// start with [store], for tests. Not exported.
 void startTelescopeWith(TelescopeConfig config, TelescopeStore store) =>
@@ -269,6 +298,24 @@ void recordLater(void Function() record) {
   });
 }
 
+/// Run [body] as a batch whose entries wait until [endHeldBatch], also
+/// with no batch filter. Not exported.
+R runInHeldBatch<R>(R Function() body, String batchId) {
+  Telescope._recorder?.openBatch(batchId, hold: true);
+  return runZoned(
+    body,
+    zoneValues: <Object, Object>{Telescope._batchKey: batchId},
+  );
+}
+
+/// end a batch of [runInHeldBatch]: keep its entries, or drop them.
+/// Not exported.
+void endHeldBatch(String batchId, {required bool keep}) {
+  Recorder? recorder = Telescope._recorder;
+  if (recorder == null) return;
+  keep ? recorder.endBatch(batchId) : recorder.discardBatch(batchId);
+}
+
 /// the recorder of this isolate, for the dashboard. Not exported.
 Recorder? currentRecorder() => Telescope._recorder;
 
@@ -277,8 +324,34 @@ Map<String, Object?> hideHeaders(Map<String, Object?> headers) {
   List<String> names = Telescope._hiddenHeaders;
   return <String, Object?>{
     for (MapEntry<String, Object?> e in headers.entries)
-      e.key: names.contains(e.key.toLowerCase()) ? Telescope.hidden : e.value,
+      e.key: _headerValue(e.key.toLowerCase(), e.value, names),
   };
+}
+
+/// the headers whose value is a URL
+const Set<String> _urlHeaders = <String>{
+  'referer',
+  'location',
+  'content-location',
+  'refresh',
+};
+
+Object? _headerValue(String name, Object? value, List<String> hidden) {
+  if (hidden.contains(name)) return Telescope.hidden;
+  if (!_urlHeaders.contains(name) || value == null) return value;
+  // a URL in a header: the secrets of its query and fragment go
+  String text = '$value';
+  if (name == 'refresh') {
+    // `5; url=/next?token=...`
+    int at = text.toLowerCase().indexOf('url=');
+    if (at < 0) return text;
+    Uri? uri = Uri.tryParse(text.substring(at + 4).trim());
+    return uri == null
+        ? Telescope.hidden
+        : '${text.substring(0, at + 4)}${maskUri(uri)}';
+  }
+  Uri? uri = Uri.tryParse(text.trim());
+  return uri == null ? Telescope.hidden : maskUri(uri);
 }
 
 /// [uri] as text, with the values of hidden fields in its query hidden,

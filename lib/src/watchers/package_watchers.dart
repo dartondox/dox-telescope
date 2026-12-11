@@ -215,7 +215,8 @@ class ScheduleWatcher extends Watcher {
     Stopwatch watch = Stopwatch()..start();
     TaskOutcome? outcome;
     try {
-      TaskOutcome result = await Telescope.runInBatch(run, batchId: batch);
+      // held, also with no batch filter: a skipped run drops its entries
+      TaskOutcome result = await runInHeldBatch(run, batch);
       outcome = result;
       return result;
     } finally {
@@ -238,7 +239,8 @@ class ScheduleWatcher extends Watcher {
           batchId: batch,
         );
       }
-      Telescope.endBatch(batch);
+      // a skipped run (eg. the lock of onOneServer): none of its entries
+      endHeldBatch(batch, keep: !skipped || _recordSkipped);
     }
   }
 

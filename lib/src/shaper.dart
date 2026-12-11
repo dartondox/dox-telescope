@@ -15,7 +15,36 @@ class Shaper {
     required this.hiddenFields,
     required this.maxValueBytes,
     required this.maxEntryBytes,
+    this.urlMask,
   }) : _left = maxEntryBytes;
+
+  /// masks the secrets of a URL; used for the values of [urlKeys]
+  final String Function(Uri uri)? urlMask;
+
+  /// keys whose text value is a URL: its query secrets are hidden
+  static const Set<String> urlKeys = <String>{
+    'url',
+    'uri',
+    'href',
+    'link',
+    'redirect',
+    'redirect_url',
+    'redirect_uri',
+    'return_url',
+    'callback_url',
+    'location',
+    'referer',
+  };
+
+  /// The memory that the input of the last [shape] takes, about: two
+  /// bytes a character, and a little for each map, list and value. It is
+  /// counted on the walk, so the parts that the walk left out (past the
+  /// budget) are not in it: then [truncated] is true.
+  int rawBytes = 0;
+
+  /// true when the last [shape] left out a part of the input (so
+  /// [rawBytes] does not count it); a cut text still counts whole
+  bool truncated = false;
 
   /// field names in lower case
   final Set<String> hiddenFields;
@@ -36,6 +65,8 @@ class Shaper {
   /// [maxEntryBytes] UTF-8 bytes; [used] is its real size.
   Map<String, Object?> shape(Map<String, Object?> content) {
     _left = maxEntryBytes;
+    rawBytes = 0;
+    truncated = false;
     Map<String, Object?> out = _map(content, 0);
     JsonEncoder encoder = const JsonEncoder();
     String text = encoder.convert(out);
@@ -56,6 +87,7 @@ class Shaper {
       String encoded = encoder.convert(cut);
       int bytes = utf8Length(encoded);
       if (bytes <= maxEntryBytes || room <= 0) {
+        truncated = true;
         json = encoded;
         _left = maxEntryBytes - bytes;
         return cut;
@@ -68,12 +100,16 @@ class Shaper {
   Object? value(Object? value) => _value(value, 0);
 
   Object? _value(Object? value, int depth) {
+    rawBytes += 16;
     if (value == null || value is bool || value is num) {
       _left -= 6;
       if (value is double && !value.isFinite) return '$value';
       return value;
     }
-    if (value is String) return _text(value);
+    if (value is String) {
+      rawBytes += 2 * value.length;
+      return _text(value);
+    }
     if (depth > 12) return _text('[too deep]');
     if (value is Map) return _map(value, depth);
     // its own JSON: toJson() leaves out the hidden columns
@@ -97,14 +133,26 @@ class Shaper {
     for (MapEntry<Object?, Object?> e in map.entries) {
       if (_left <= 0) {
         out['...'] = '${map.length - seen} more fields';
+        truncated = true;
         break;
       }
       seen++;
       String key = '${e.key}';
+      rawBytes += 2 * key.length + 32;
       _left -= utf8Length(key) + 4;
-      out[key] = hiddenFields.contains(key.toLowerCase())
-          ? hidden
-          : _value(e.value, depth + 1);
+      String lower = key.toLowerCase();
+      Object? v = e.value;
+      String Function(Uri uri)? mask = urlMask;
+      if (hiddenFields.contains(lower)) {
+        out[key] = hidden;
+      } else if (mask != null && v is String && urlKeys.contains(lower)) {
+        // a URL: the secrets of its query go
+        rawBytes += 2 * v.length;
+        Uri? uri = Uri.tryParse(v);
+        out[key] = _text(uri == null ? hidden : mask(uri));
+      } else {
+        out[key] = _value(v, depth + 1);
+      }
     }
     return out;
   }
@@ -116,6 +164,7 @@ class Shaper {
     for (Object? v in list) {
       if (_left <= 0) {
         out.add('... ${list.length - seen} more items');
+        truncated = true;
         break;
       }
       seen++;

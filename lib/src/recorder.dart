@@ -49,6 +49,7 @@ class Recorder {
     this.maxBatchAge = const Duration(minutes: 1),
     Random? random,
     DateTime Function()? clock,
+    this.onPart,
   }) : _random = random ?? Random(),
        _clock = clock ?? DateTime.now {
     // each isolate prunes at its own time, not all at once
@@ -60,6 +61,9 @@ class Recorder {
 
   /// a held part older than this is decided and written anyway
   final Duration maxBatchAge;
+
+  /// for tests: told of each part before it is decided
+  final void Function(List<IncomingEntry> part)? onPart;
 
   final Random _random;
   final DateTime Function() _clock;
@@ -201,11 +205,22 @@ class Recorder {
     }
   }
 
-  /// a request, job or task starts: with a batch filter, hold its
-  /// entries until [endBatch]
-  void openBatch(String batchId) {
-    if (config.filterBatch == null || _cancelled) return;
+  /// A request, job or task starts: with a batch filter (or with
+  /// [hold]), hold its entries until [endBatch] or [discardBatch].
+  void openBatch(String batchId, {bool hold = false}) {
+    if ((config.filterBatch == null && !hold) || _cancelled) return;
     _held.putIfAbsent(batchId, () => _Held(_clock()));
+  }
+
+  /// The batch ended and its entries are not wanted (eg. a skipped
+  /// scheduled run): drop the part that it holds. A part that was
+  /// decided early stays decided.
+  void discardBatch(String batchId) {
+    _Held? held = _held.remove(batchId);
+    if (held == null) return;
+    for (IncomingEntry e in held.take()) {
+      _bytes -= stateOf(e).size;
+    }
   }
 
   /// the batch ended: decide its last part
@@ -224,15 +239,15 @@ class Recorder {
       return;
     }
     _bytes += size;
+    _Held? held = _held[entry.batchId];
+    if (held != null) {
+      // the age of a part starts with its first entry
+      if (held.entries.isEmpty) held.openedAt = _clock();
+      held.entries.add(entry);
+      _schedule(config.flushInterval);
+      return;
+    }
     if (config.filterBatch != null) {
-      _Held? held = _held[entry.batchId];
-      if (held != null) {
-        // the age of a part starts with its first entry
-        if (held.entries.isEmpty) held.openedAt = _clock();
-        held.entries.add(entry);
-        _schedule(config.flushInterval);
-        return;
-      }
       // not in an open batch: a part of its own
       _decide(<IncomingEntry>[entry]);
       return;
@@ -291,6 +306,7 @@ class Recorder {
   /// to the buffer; the others leave [_bytes].
   void _decide(List<IncomingEntry> part) {
     if (part.isEmpty) return;
+    onPart?.call(part);
     List<IncomingEntry> passed = <IncomingEntry>[];
     for (IncomingEntry e in part) {
       EntryState state = stateOf(e);

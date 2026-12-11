@@ -33,14 +33,18 @@ class RequestWatcher extends Watcher {
   @override
   void stop() {}
 
-  /// true when [path] is the dashboard or an ignored path
-  static bool _ignored(String path) {
+  static final RegExp _slashes = RegExp('/{2,}');
+
+  /// true when [raw] is the dashboard or an ignored path
+  static bool _ignored(String raw) {
+    // like the router: `//` is one `/`
+    String path = raw.replaceAll(_slashes, '/');
     List<String> paths = <String>[
       Telescope.config?.path ?? '/telescope',
       ...?Telescope.config?.ignorePaths,
     ];
     for (String p in paths) {
-      String prefix = p.startsWith('/') ? p : '/$p';
+      String prefix = (p.startsWith('/') ? p : '/$p').replaceAll(_slashes, '/');
       if (prefix.endsWith('/')) prefix = prefix.substring(0, prefix.length - 1);
       if (path == prefix || path.startsWith('$prefix/')) return true;
     }

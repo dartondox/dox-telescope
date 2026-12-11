@@ -67,7 +67,7 @@ TelescopeConfig(
 
 WARNING: The dashboard shows request data, SQL, emails and session data. Do not open it to all users in production.
 
-The buttons send a `POST`. A `POST` from another site gets `403`: the dashboard checks the `Origin` header (or `Sec-Fetch-Site`). A `GET` never changes data.
+The buttons send a `POST`. A `POST` from another site gets `403`. The dashboard accepts a `POST` when the `Origin` header has the host of the request, or when the browser sends `Sec-Fetch-Site: same-origin`. A page can not set `Sec-Fetch-Site`. This also works behind a proxy that changes the `Host` header. A `POST` with neither header gets `403`. A `GET` never changes data.
 
 ## Data that is hidden
 
@@ -81,6 +81,8 @@ Telescope replaces these values with `********` before it writes them:
 - the fields of `hiddenFields`, at all depths of the input, the session, the answer, the cache values, the log data and the query values: `password`, `password_confirmation`, `current_password`, `token`, `access_token`, `refresh_token`, `secret`, `client_secret`, `api_key`, `_token` and `csrf_token`
 - the passwords of the Redis commands `AUTH`, `HELLO`, `MIGRATE ... AUTH`, `CONFIG SET` and `ACL SETUSER`, and the user and password in an HTTP client URL
 - the hidden headers of an HTTP client request and of its answer
+- the secrets in the query and the fragment of a URL in the headers `Referer`, `Location`, `Content-Location` and `Refresh`, for a request, its answer and the HTTP client. A value that is not a URL is stored as `********`.
+- the secrets in the query of a URL in a field named `url`, `uri`, `href`, `link`, `redirect`, `redirect_url`, `redirect_uri`, `return_url`, `callback_url`, `location` or `referer` (for example in the data of a job)
 
 The names have no case. Give your own lists to change them.
 
@@ -114,7 +116,7 @@ Run the migration on that connection too.
 | `pruneHours` | 24 | Removes the entries that are older. 0 keeps them. |
 | `maxEntries` | 100000 | Keeps only this many entries. 0 keeps all. |
 | `watchers` | `defaultWatchers()` | What Telescope records. |
-| `ignorePaths` | none | Requests to these paths are not recorded. |
+| `ignorePaths` | none | Requests to these paths (and the paths under them) are not recorded. Telescope reads `//` in a path as one `/`, like the router. |
 | `hiddenHeaders`, `hiddenFields` | see above | The values to hide. |
 | `hiddenKeyPrefixes` | `session:`, `rate_limit:`, `auth:throttle:` | Cache and Redis keys to hide. |
 | `maxContentBytes` | 16384 | The maximum UTF-8 bytes of one stored text. |
@@ -142,7 +144,7 @@ TelescopeConfig(
 )
 ```
 
-`ScheduleWatcher` does not record a run that a filter or a lock skipped (`when`, `skip`, `environments`, `onOneServer`, an overlap lock). With `onOneServer` on many servers, all servers but one skip each run. Use `ScheduleWatcher(recordSkipped: true)` to record them, with the tag `skipped`.
+`ScheduleWatcher` does not record a run that a filter or a lock skipped (`when`, `skip`, `environments`, `onOneServer`, an overlap lock). It also drops the entries of that run, for example the cache call of the lock. With `onOneServer` on many servers, all servers but one skip each run. Use `ScheduleWatcher(recordSkipped: true)` to record them, with the tag `skipped`.
 
 A watcher of a package that the app does not use (for example no mailer or no Redis) records nothing and costs nothing.
 
@@ -159,7 +161,9 @@ TelescopeConfig(
 )
 ```
 
-`filter`, `filterBatch` and `tag` get the entry before Telescope hides the secrets and cuts the long values, in all cases. An entry that `filter` drops is never encoded. Do not log or send the content of an entry from these functions.
+`filter`, `filterBatch` and `tag` get the entry before Telescope hides the secrets and cuts the long values. An entry that `filter` drops is never encoded. Do not log or send the content of an entry from these functions.
+
+There is one exception, for an entry whose content is large (more than 4 × `maxEntryBytes` in memory, or too large for `maxEntryBytes` after the cut). Telescope does not keep that content in memory until the batch ends. `tag` and `filter` get the raw entry when it is recorded. `filterBatch` gets the entry with the secrets hidden and the long values cut. The memory that the raw content of the other entries uses counts in `maxBufferBytes`.
 
 With `filterBatch`, the entries of a request, a job or a task stay in memory until it ends. Then `filterBatch` gets the entries that passed `filter`, with the tags of `tag`. An entry with a monitored tag is stored also when `filterBatch` says no.
 

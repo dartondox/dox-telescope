@@ -123,6 +123,10 @@ class TelescopeConfig {
   /// after [filter], on the entries that passed it. An entry with a
   /// monitored tag is stored also when it says no.
   ///
+  /// For an entry with a large raw content (over 4 × [maxEntryBytes] in
+  /// memory) it gets the shaped entry: secrets hidden, long values cut.
+  /// [filter] and [tag] still get the raw entry, when it is recorded.
+  ///
   /// It runs on a part of a batch. Usually the part is the whole batch:
   /// the entries wait in memory until the request, job or task ends.
   /// When the batch is older than one minute, or the buffer is full, the
