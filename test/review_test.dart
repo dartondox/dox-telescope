@@ -10,7 +10,9 @@ import 'package:dox_mailer/dox_mailer.dart'
     show Address, ArrayTransport, Mail, MailConfig, Message, Transport;
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_scheduler/dox_scheduler.dart';
+import 'package:dox_auth/dox_auth.dart' show Gate;
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/recorder.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -214,5 +216,32 @@ void main() {
     expect(view.content['name'], 'Users/Index');
     expect(view.content['inertia'], isTrue);
     expect(view.content['data'], <String>['users', 'title']);
+  });
+
+  test('a restarted gate watcher records each check once', () async {
+    GateWatcher watcher = GateWatcher();
+    watcher.stop();
+    watcher.start();
+    watcher.start();
+    await Telescope.runInBatch(
+      () => Gate.allows(null, 'once'),
+      batchId: 'gate',
+    );
+    Telescope.endBatch('gate');
+    expect(await stored(c, EntryType.gate), hasLength(1));
+  });
+
+  test('the buffer is bounded in bytes', () {
+    Recorder recorder = Recorder(
+      TelescopeConfig(maxBufferBytes: 1000),
+      TelescopeStore(c),
+    );
+    for (int i = 0; i < 5; i++) {
+      recorder.add(
+        IncomingEntry(EntryType.log, <String, Object?>{})..size = 300,
+      );
+    }
+    expect(recorder.dropped, 2);
+    recorder.cancel();
   });
 }
