@@ -240,9 +240,13 @@ class ModelWatcher extends Watcher {
         'model': name,
         'key': key?.toString(),
         'action': event.name,
-        'changes': event == ModelEvent.created || event == ModelEvent.updated
-            ? Telescope.safe(model.getChanges())
-            : null,
+        // a new row: its columns (hidden ones stay out); an update: the
+        // changed columns
+        'changes': switch (event) {
+          ModelEvent.created => Telescope.safe(model.toJson()),
+          ModelEvent.updated => Telescope.safe(model.getChanges()),
+          _ => null,
+        },
       },
       tags: <String>[name, '$name:$key'],
     );
