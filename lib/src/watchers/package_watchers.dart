@@ -170,6 +170,17 @@ class NotificationWatcher extends Watcher {
 /// show on its page. Uses `Scheduler.around`; an `around` that was there
 /// runs inside the one of Telescope.
 class ScheduleWatcher extends Watcher {
+  /// With [recordSkipped], a run that a filter or a lock skipped
+  /// (`when`, `skip`, `environments`, `onOneServer`, an overlap lock) is
+  /// recorded too, with the tag `skipped`. Off by default: with
+  /// `onOneServer` on many servers, each tick skips on all but one.
+  ScheduleWatcher({this.recordSkipped = false});
+
+  final bool recordSkipped;
+
+  /// [recordSkipped] of the started watcher
+  static bool _recordSkipped = false;
+
   @override
   EntryType get type => EntryType.schedule;
 
@@ -177,6 +188,7 @@ class ScheduleWatcher extends Watcher {
 
   @override
   void start() {
+    _recordSkipped = recordSkipped;
     if (_put && Scheduler.around != null) return;
     _put = true;
     TaskAround? previous = Scheduler.around;
@@ -208,18 +220,24 @@ class ScheduleWatcher extends Watcher {
       return result;
     } finally {
       // also when a chained around threw: the batch always ends
-      recordContent(
-        EntryType.schedule,
-        <String, Object?>{
-          'name': task.name,
-          'expression': task.expression.expression,
-          'outcome': outcome?.name ?? TaskOutcome.failed.name,
-          'duration': watch.elapsedMicroseconds / 1000,
-          'error': _errors.remove(batch),
-        },
-        tags: <String>[if (outcome != TaskOutcome.ran) 'failed'],
-        batchId: batch,
-      );
+      String? error = _errors.remove(batch);
+      bool skipped = outcome == TaskOutcome.skipped;
+      if (!skipped || _recordSkipped) {
+        // failed: the outcome failed, or an around threw (no outcome)
+        bool failed = outcome == null || outcome == TaskOutcome.failed;
+        recordContent(
+          EntryType.schedule,
+          <String, Object?>{
+            'name': task.name,
+            'expression': task.expression.expression,
+            'outcome': outcome?.name ?? TaskOutcome.failed.name,
+            'duration': watch.elapsedMicroseconds / 1000,
+            'error': error,
+          },
+          tags: <String>[if (failed) 'failed', if (skipped) 'skipped'],
+          batchId: batch,
+        );
+      }
       Telescope.endBatch(batch);
     }
   }
@@ -302,10 +320,8 @@ void recordModelEvent(ModelEvent event, Model<dynamic> model) {
       // update: the changed columns, without the hidden ones
       'changes': switch (event) {
         ModelEvent.created => model.toJson(),
-        ModelEvent.updated => <String, Object?>{
-          for (MapEntry<String, dynamic> e in model.getChanges().entries)
-            if (!model.hidden.contains(e.key)) e.key: e.value,
-        },
+        // the rules of toJson(): hidden, visibleFields, makeHidden
+        ModelEvent.updated => model.visibleOnly(model.getChanges()),
         _ => null,
       },
     },

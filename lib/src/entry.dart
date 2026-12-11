@@ -143,6 +143,21 @@ class EntryState {
 
   /// the entry filter kept it already
   bool filtered = false;
+
+  /// the part of [size] that the raw [content] takes, about. It goes when
+  /// the entry is decided.
+  int rawSize = 0;
+
+  /// The filters are done: drop the raw content. Gives the bytes that
+  /// are free now.
+  int decided() {
+    filtered = true;
+    content = const <String, Object?>{};
+    int freed = rawSize;
+    size -= freed;
+    rawSize = 0;
+    return freed;
+  }
 }
 
 /// the inner state of [entry]. Not exported.

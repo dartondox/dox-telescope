@@ -67,6 +67,11 @@ class TelescopeStore {
   /// the dox_orm connection, null for the default
   final String? connection;
 
+  /// Set when Telescope stops and its last write took too long: the
+  /// chunked writes and prunes stop before their next query, so they do
+  /// not open a pool that the app closed.
+  bool stopped = false;
+
   /// the tag of the pause switch in the monitoring table
   // ponytail: the pause flag shares the monitoring table, so the schema
   // stays the three tables; a settings table if more switches come
@@ -88,6 +93,7 @@ class TelescopeStore {
     // ponytail: chunks of 200 rows stay under the bind limits of every
     // driver (SQLite 32766 values, 6 columns a row)
     for (int i = 0; i < entries.length; i += 200) {
+      if (stopped) return;
       List<IncomingEntry> part = entries.sublist(
         i,
         i + 200 > entries.length ? entries.length : i + 200,
@@ -154,7 +160,7 @@ class TelescopeStore {
   /// remove the entries made before [before], [chunk] rows a query
   Future<void> pruneBefore(DateTime before, {int chunk = 1000}) =>
       _own(() async {
-        while (true) {
+        while (!stopped) {
           List<Map<String, dynamic>> rows = await table(TelescopeTables.entries)
               .select('sequence')
               .where('created_at', '<', before)
@@ -177,7 +183,7 @@ class TelescopeStore {
         .get();
     if (rows.isEmpty) return;
     int last = int.parse('${rows.first['sequence']}');
-    while (true) {
+    while (!stopped) {
       List<Map<String, dynamic>> part = await table(TelescopeTables.entries)
           .select('sequence')
           .where('sequence', '<=', last)

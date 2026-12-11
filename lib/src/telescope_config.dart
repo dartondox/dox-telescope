@@ -119,11 +119,17 @@ class TelescopeConfig {
   /// An entry with a monitored tag is always stored.
   final EntryFilter? filter;
 
-  /// Says if all the entries of one request, job or task are stored. It
-  /// runs after [filter], on the entries that are left, when the request,
-  /// job or task ends. Until then its entries wait in memory. When they
-  /// fill [maxBufferBytes], the oldest batch is filtered early, on the
-  /// entries it has so far.
+  /// Says if the entries of one request, job or task are stored. It runs
+  /// after [filter], on the entries that passed it. An entry with a
+  /// monitored tag is stored also when it says no.
+  ///
+  /// It runs on a part of a batch. Usually the part is the whole batch:
+  /// the entries wait in memory until the request, job or task ends.
+  /// When the batch is older than one minute, or the buffer is full, the
+  /// part that it has then is decided early, and the next entries of the
+  /// batch make the next part. Each part is decided on its own, with the
+  /// entries that it has. An entry that is not in a running batch (eg.
+  /// the `processed` entry of a job, after its run) is a part of its own.
   final BatchFilter? filterBatch;
 
   /// more tags for an entry

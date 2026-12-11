@@ -74,7 +74,7 @@ The buttons send a `POST`. A `POST` from another site gets `403`: the dashboard 
 Telescope replaces these values with `********` before it writes them:
 
 - the values of the hidden fields in the query string of a request URL and of an HTTP client URL. A key like `user[password]` or `password[]` is hidden when one of its parts is a hidden field. A key that Telescope can not decode is hidden too.
-- the hidden columns of a model (`hidden`) in the changes of an update, and in a model that a controller gives or that you dump (Telescope stores its `toJson()`)
+- the columns of a model that `toJson()` does not show (`hidden`, `visibleFields`, `makeHidden`): in the changes of an update, and in a model that a controller gives or that you dump (Telescope stores its `toJson()`)
 - the fragment of a URL (the part after `#`, for example `#access_token=...`)
 - the part after `session:`, `rate_limit:` and `auth:throttle:` in a cache key or a Redis key (`hiddenKeyPrefixes`). Telescope does not write the value of such a key. Thus a session id and the data of a session never go into the tables.
 - the headers of `hiddenHeaders`: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-csrf-token`, `x-xsrf-token` and `x-api-key`
@@ -142,6 +142,8 @@ TelescopeConfig(
 )
 ```
 
+`ScheduleWatcher` does not record a run that a filter or a lock skipped (`when`, `skip`, `environments`, `onOneServer`, an overlap lock). With `onOneServer` on many servers, all servers but one skip each run. Use `ScheduleWatcher(recordSkipped: true)` to record them, with the tag `skipped`.
+
 A watcher of a package that the app does not use (for example no mailer or no Redis) records nothing and costs nothing.
 
 ### Filters and tags
@@ -157,9 +159,19 @@ TelescopeConfig(
 )
 ```
 
-`filter` and `tag` get the entry before Telescope hides the secrets and cuts the long values. An entry that `filter` drops is never encoded. Do not log or send the content of an entry from these functions.
+`filter`, `filterBatch` and `tag` get the entry before Telescope hides the secrets and cuts the long values, in all cases. An entry that `filter` drops is never encoded. Do not log or send the content of an entry from these functions.
 
-With `filterBatch`, the entries of a request, a job or a task stay in memory until it ends. The tags of `tag` are on the entries before `filterBatch` gets them. A batch that does not end within one minute (for example a stream that stays open, or a job that crashed) goes through the filter with the entries that it has. Then the filter gets all of them. When these entries fill `maxBufferBytes`, Telescope filters the oldest open batch early, with the entries that it has at that time. An entry that comes after the end of its batch (for example the `processed` entry of a job) does not go through `filterBatch`.
+With `filterBatch`, the entries of a request, a job or a task stay in memory until it ends. Then `filterBatch` gets the entries that passed `filter`, with the tags of `tag`. An entry with a monitored tag is stored also when `filterBatch` says no.
+
+`filterBatch` decides on a part of a batch:
+
+- Usually the part is the whole batch.
+- When a batch is older than one minute (for example a stream that stays open, or a job that crashed), the part that it has then is decided early.
+- When the buffer is full (`maxBufferBytes`), the part of the oldest open batch is decided early.
+- After an early part, the next entries of the batch make the next part. Each part is decided on its own, with the entries that it has.
+- An entry that is not in a running batch is a part of its own. An example is the `processed` entry of a job, which comes after the run of the job.
+
+When the recording is paused, Telescope writes nothing. An entry that was recorded before the pause and is not written yet is dropped too.
 
 ## Your own entries
 

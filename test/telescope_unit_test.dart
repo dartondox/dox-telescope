@@ -148,11 +148,11 @@ void main() {
       <String, Object?>{},
     );
     expect(
-      recorder.keep(<IncomingEntry>[ok, bad, slow, error]),
+      <IncomingEntry>[ok, bad, slow, error].where(recorder.passes),
       <IncomingEntry>[bad, slow, error],
     );
     recorder.monitored = <String>{'Auth:7'};
-    expect(recorder.keep(<IncomingEntry>[ok]), <IncomingEntry>[ok]);
+    expect(recorder.passes(ok), isTrue);
   });
 
   test('custom tags', () {
@@ -168,8 +168,9 @@ void main() {
       <String, Object?>{},
       batchId: 'a',
     );
-    expect(recorder.keep(<IncomingEntry>[a1]), <IncomingEntry>[a1]);
-    expect(a1.tags, contains('type:queries'));
+    recorder.tag(a1);
+    recorder.tag(a1);
+    expect(a1.tags, <String>['type:queries']);
   });
 
   for (String c in connections) {

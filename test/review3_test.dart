@@ -276,6 +276,8 @@ void main() {
     await SqlQueryBuilder.close();
     SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
     Telescope.runInBatch(() => Telescope.dump('after'), batchId: 'b');
+    // a flush would write it if the recorder still wrote
+    await Telescope.flush();
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(store.written.map((IncomingEntry e) => stateOf(e).json), <String>[
       '{"dump":"before"}',

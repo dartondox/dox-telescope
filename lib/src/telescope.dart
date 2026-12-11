@@ -91,7 +91,7 @@ class Telescope {
       onTimeout: () {
         _stopWatchers(close: false);
         _config = null;
-        recorder?.cancel();
+        recorder?.abort();
       },
     );
     SqlQueryBuilder.removeBeforeClose(_flushForClose);
@@ -167,7 +167,7 @@ class Telescope {
   static Future<void> _flushForClose() async {
     Recorder? recorder = _recorder;
     if (recorder == null) return;
-    await recorder.close().timeout(stopTimeout, onTimeout: recorder.cancel);
+    await recorder.close().timeout(stopTimeout, onTimeout: recorder.abort);
   }
 
   /// Write the entries in memory now. The batches that still run (with
@@ -228,15 +228,17 @@ void recordContent(
       maxValueBytes: config.maxContentBytes,
       maxEntryBytes: config.maxEntryBytes,
     );
-    Map<String, Object?> shaped = shaper.shape(content);
+    shaper.shape(content);
     state.json = shaper.json;
-    // a filter still runs on it later: keep the map; else the JSON only
-    bool keepMap = !state.filtered;
-    state.content = keepMap ? shaped : const <String, Object?>{};
+    // A filter still runs on it later: it gets the raw content, as
+    // documented, so that stays until the entry is decided. Else only
+    // the JSON stays.
+    bool keepRaw = !state.filtered;
+    state.content = keepRaw ? content : const <String, Object?>{};
     // the memory it keeps, about: the object, its id and tags, the JSON
-    // text (UTF-16) and, when kept, the map
-    state.size =
-        entryOverhead + 2 * shaper.used + (keepMap ? 3 * shaper.used : 0);
+    // text (UTF-16) and, until it is decided, the raw content
+    state.rawSize = keepRaw ? 3 * shaper.used : 0;
+    state.size = entryOverhead + 2 * shaper.used + state.rawSize;
     recorder.add(entry);
   } catch (_) {
     // dropped
