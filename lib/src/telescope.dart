@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:dox_core/dox_core.dart' show Dox;
 import 'package:dox_orm/dox_orm.dart' show SqlQueryBuilder;
@@ -145,13 +146,14 @@ class Telescope {
   /// new id when it is not given). End it with [endBatch]. The watchers
   /// of requests, jobs and tasks call both.
   static R runInBatch<R>(R Function() body, {String? batchId}) {
-    String id = batchId ?? newEntryId();
+    // an id longer than its column becomes a hash of it
+    String id = batchId == null ? newEntryId() : fitId(batchId);
     _recorder?.openBatch(id);
     return runZoned(body, zoneValues: <Object, Object>{_batchKey: id});
   }
 
   /// The batch [batchId] is done: its entries may be written.
-  static void endBatch(String batchId) => _recorder?.endBatch(batchId);
+  static void endBatch(String batchId) => _recorder?.endBatch(fitId(batchId));
 
   /// true inside [withoutRecording]
   static bool get isOwnWork => Zone.current[_ownKey] == true;
@@ -199,7 +201,7 @@ void recordContent(
       Telescope.isOwnWork) {
     return;
   }
-  String? batch = batchId ?? Telescope.currentBatchId;
+  String? batch = batchId == null ? Telescope.currentBatchId : fitId(batchId);
   // A worker or scheduler process records only inside a job or a task,
   // like the web server only inside a request: its polling queries and
   // its idle Redis calls are not entries.
@@ -210,7 +212,7 @@ void recordContent(
       type,
       content,
       tags: <String>[...?tags],
-      familyHash: familyHash,
+      familyHash: familyHash == null ? null : fitId(familyHash),
       batchId: batch ?? newEntryId(),
     );
     if (!prepareEntry(entry, config, recorder)) return;
@@ -251,7 +253,7 @@ bool prepareEntry(
     hiddenFields: Telescope._hiddenFields,
     maxValueBytes: config.maxContentBytes,
     maxEntryBytes: config.maxEntryBytes,
-    urlMask: maskUri,
+    urlMask: maskUrlText,
   );
   Map<String, Object?> shaped = shaper.shape(raw);
   state.json = shaper.json;
@@ -342,38 +344,65 @@ Object? _headerValue(String name, Object? value, List<String> hidden) {
   // a URL in a header: the secrets of its query and fragment go
   String text = '$value';
   if (name == 'refresh') {
-    // `5; url=/next?token=...`
-    int at = text.toLowerCase().indexOf('url=');
-    if (at < 0) return text;
-    Uri? uri = Uri.tryParse(text.substring(at + 4).trim());
-    return uri == null
-        ? Telescope.hidden
-        : '${text.substring(0, at + 4)}${maskUri(uri)}';
+    // `5; url=/next?token=...`, also `5; URL = /next`
+    Match? m = RegExp(r'url\s*=\s*', caseSensitive: false).firstMatch(text);
+    if (m == null) return text;
+    return '${text.substring(0, m.end)}${maskUrlText(text.substring(m.end))}';
   }
-  Uri? uri = Uri.tryParse(text.trim());
-  return uri == null ? Telescope.hidden : maskUri(uri);
+  return maskUrlText(text);
 }
 
 /// [uri] as text, with the values of hidden fields in its query hidden,
 /// and no user info. A key like `user[password]` or `password[]` is
 /// hidden when one of its parts is a hidden field. Not exported.
-String maskUri(Uri uri) {
-  // no user info, no fragment (`#access_token=...` of a redirect)
-  Uri out = (uri.userInfo.isEmpty ? uri : uri.replace(userInfo: ''))
-      .removeFragment();
-  if (!out.hasQuery) return '$out';
-  bool any = false;
-  String query = out.query
+String maskUri(Uri uri) => maskUrlText('$uri');
+
+/// [text] with the secrets of a URL hidden: the user info goes, the
+/// fragment goes, and the values of hidden fields in the query are
+/// `********`. The rest of the text stays byte for byte; a text with no
+/// `?`, `#` or `@` is not changed at all. A text that is not a URL but
+/// has one of them is cut there. Not exported.
+String maskUrlText(String text) {
+  int q = text.indexOf('?');
+  int hash = text.indexOf('#');
+  int at = text.indexOf('@');
+  if (q < 0 && hash < 0 && at < 0) return text;
+  if (Uri.tryParse(text) == null) {
+    int cut = <int>[q, hash, at].where((int i) => i >= 0).reduce(min);
+    return '${text.substring(0, cut)}${Telescope.hidden}';
+  }
+  String out = text;
+  // the fragment (`#access_token=...` of a redirect)
+  if (hash >= 0) {
+    out = out.substring(0, hash);
+    if (q > hash) q = -1;
+  }
+  // the user info of `scheme://user:pass@host`
+  int start = out.indexOf('://');
+  if (start >= 0) {
+    int host = start + 3;
+    int end = out.length;
+    for (String stop in <String>['/', '?']) {
+      int i = out.indexOf(stop, host);
+      if (i >= 0 && i < end) end = i;
+    }
+    int user = out.lastIndexOf('@', end - 1);
+    if (user >= host) {
+      out = '${out.substring(0, host)}${out.substring(user + 1)}';
+      q = out.indexOf('?');
+    }
+  }
+  if (q < 0) return out;
+  String query = out.substring(q + 1);
+  String masked = query
       .split('&')
       .map((String part) {
         int eq = part.indexOf('=');
         String raw = eq < 0 ? part : part.substring(0, eq);
-        if (!_hiddenQueryKey(raw)) return part;
-        any = true;
-        return '$raw=${Telescope.hidden}';
+        return _hiddenQueryKey(raw) ? '$raw=${Telescope.hidden}' : part;
       })
       .join('&');
-  return any ? '${out.replace(query: query)}' : '$out';
+  return '${out.substring(0, q + 1)}$masked';
 }
 
 bool _hiddenQueryKey(String raw) {

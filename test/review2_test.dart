@@ -148,7 +148,7 @@ void main() {
       ),
     );
     // a first entry: it is decided at the write, which reads the state
-    Telescope.runInBatch(() => Telescope.record(CountedEntry()));
+    Telescope.runInBatch(() => Telescope.dump('warm'));
     await Telescope.flush();
     Counted.texts = 0;
     Telescope.runInBatch(() => Telescope.record(CountedEntry()));

@@ -6,6 +6,37 @@ import 'entry.dart';
 import 'telescope.dart';
 import 'telescope_tables.dart';
 
+/// Some rows of a write could not be stored; the others were.
+class TelescopeWriteError extends Error {
+  TelescopeWriteError(this.dropped, this.first);
+
+  final int dropped;
+  final Object? first;
+
+  @override
+  String toString() => '$dropped entries could not be written: $first';
+}
+
+/// the length of the id columns (uuid, batch_id, family_hash)
+const int idLength = 32;
+
+/// the length of a tag column
+const int tagLength = 255;
+
+/// [id] as it fits its column: an id longer than it becomes a hash of
+/// it (stable, so the entries of one batch stay together)
+String fitId(String id) => id.length <= idLength ? id : hashText(id);
+
+/// [tag] cut to its column, never in the middle of a character
+String fitTag(String tag) {
+  if (tag.length <= tagLength) return tag;
+  int end = tagLength;
+  int last = tag.codeUnitAt(end - 1);
+  // a high surrogate at the end: its pair would be cut
+  if (last >= 0xD800 && last <= 0xDBFF) end--;
+  return tag.substring(0, end);
+}
+
 /// One stored entry, as the dashboard reads it.
 class StoredEntry {
   StoredEntry(Map<String, dynamic> row)
@@ -89,7 +120,8 @@ class TelescopeStore {
   /// write [entries] and their tags
   Future<void> insert(List<IncomingEntry> entries) => _own(() async {
     if (entries.isEmpty) return;
-    JsonEncoder encoder = const JsonEncoder();
+    int dropped = 0;
+    Object? firstError;
     // ponytail: chunks of 200 rows stay under the bind limits of every
     // driver (SQLite 32766 values, 6 columns a row)
     for (int i = 0; i < entries.length; i += 200) {
@@ -98,31 +130,46 @@ class TelescopeStore {
         i,
         i + 200 > entries.length ? entries.length : i + 200,
       );
-      await table(TelescopeTables.entries).insertMany(<Map<String, dynamic>>[
-        for (IncomingEntry e in part)
-          <String, dynamic>{
-            'uuid': e.uuid,
-            'batch_id': e.batchId,
-            'family_hash': e.familyHash,
-            'type': e.type.slug,
-            'content': stateOf(e).json ?? encoder.convert(e.content),
-            'created_at': e.createdAt,
-          },
-      ]);
-      List<Map<String, dynamic>> tagRows = <Map<String, dynamic>>[
-        for (IncomingEntry e in part)
-          for (String tag in e.tags.toSet())
-            <String, dynamic>{'entry_uuid': e.uuid, 'tag': _tag(tag)},
-      ];
-      if (tagRows.isNotEmpty) {
-        await table(TelescopeTables.tags).insertMany(tagRows);
+      try {
+        await _insertRows(part);
+      } catch (error) {
+        // one bad row must not lose the chunk: once more, one by one
+        for (IncomingEntry e in part) {
+          if (stopped) return;
+          try {
+            await _insertRows(<IncomingEntry>[e]);
+          } catch (rowError) {
+            dropped++;
+            firstError ??= rowError;
+          }
+        }
       }
     }
+    if (dropped > 0) throw TelescopeWriteError(dropped, firstError);
   });
 
-  /// a tag fits its column
-  static String _tag(String tag) =>
-      tag.length > 255 ? tag.substring(0, 255) : tag;
+  Future<void> _insertRows(List<IncomingEntry> part) async {
+    JsonEncoder encoder = const JsonEncoder();
+    await table(TelescopeTables.entries).insertMany(<Map<String, dynamic>>[
+      for (IncomingEntry e in part)
+        <String, dynamic>{
+          'uuid': fitId(e.uuid),
+          'batch_id': fitId(e.batchId),
+          'family_hash': e.familyHash == null ? null : fitId(e.familyHash!),
+          'type': e.type.slug,
+          'content': stateOf(e).json ?? encoder.convert(e.content),
+          'created_at': e.createdAt.toUtc(),
+        },
+    ]);
+    List<Map<String, dynamic>> tagRows = <Map<String, dynamic>>[
+      for (IncomingEntry e in part)
+        for (String tag in <String>{for (String t in e.tags) fitTag(t)})
+          <String, dynamic>{'entry_uuid': fitId(e.uuid), 'tag': tag},
+    ];
+    if (tagRows.isNotEmpty) {
+      await table(TelescopeTables.tags).insertMany(tagRows);
+    }
+  }
 
   /// the monitored tags, and the pause switch
   Future<(bool, Set<String>)> state() => _own(() async {
@@ -149,7 +196,7 @@ class TelescopeStore {
   Future<void> monitor(String tag) => _own(() async {
     await table(TelescopeTables.monitoring)
         .insertOrIgnore(<Map<String, dynamic>>[
-          <String, dynamic>{'tag': _tag(tag)},
+          <String, dynamic>{'tag': fitTag(tag)},
         ]);
   });
 

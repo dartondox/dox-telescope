@@ -18,8 +18,8 @@ class Shaper {
     this.urlMask,
   }) : _left = maxEntryBytes;
 
-  /// masks the secrets of a URL; used for the values of [urlKeys]
-  final String Function(Uri uri)? urlMask;
+  /// masks the secrets of a URL text; used for the values of [urlKeys]
+  final String Function(String url)? urlMask;
 
   /// keys whose text value is a URL: its query secrets are hidden
   static const Set<String> urlKeys = <String>{
@@ -42,8 +42,9 @@ class Shaper {
   /// budget) are not in it: then [truncated] is true.
   int rawBytes = 0;
 
-  /// true when the last [shape] left out a part of the input (so
-  /// [rawBytes] does not count it); a cut text still counts whole
+  /// true when the last [shape] left out a part of the input or could
+  /// not count it (too deep, a model, an object of its own), so
+  /// [rawBytes] is not its size; a cut text still counts whole
   bool truncated = false;
 
   /// field names in lower case
@@ -110,12 +111,18 @@ class Shaper {
       rawBytes += 2 * value.length;
       return _text(value);
     }
-    if (depth > 12) return _text('[too deep]');
+    // the raw parts that are not counted (too deep, the raw model, an
+    // object of its own) make the entry too big to keep raw
+    if (depth > 12) {
+      truncated = true;
+      return _text('[too deep]');
+    }
     if (value is Map) return _map(value, depth);
-    // its own JSON: toJson() leaves out the hidden columns
-    if (value is Model) return _map(value.toJson(), depth);
     if (value is Iterable) return _list(value, depth);
     if (value is DateTime) return _text(value.toIso8601String());
+    truncated = true;
+    // its own JSON: toJson() leaves out the hidden columns
+    if (value is Model) return _map(value.toJson(), depth);
     return _text('$value');
   }
 
@@ -142,14 +149,13 @@ class Shaper {
       _left -= utf8Length(key) + 4;
       String lower = key.toLowerCase();
       Object? v = e.value;
-      String Function(Uri uri)? mask = urlMask;
+      String Function(String url)? mask = urlMask;
       if (hiddenFields.contains(lower)) {
         out[key] = hidden;
       } else if (mask != null && v is String && urlKeys.contains(lower)) {
-        // a URL: the secrets of its query go
+        // a URL: the secrets of its query go, the rest stays as it is
         rawBytes += 2 * v.length;
-        Uri? uri = Uri.tryParse(v);
-        out[key] = _text(uri == null ? hidden : mask(uri));
+        out[key] = _text(mask(v));
       } else {
         out[key] = _value(v, depth + 1);
       }

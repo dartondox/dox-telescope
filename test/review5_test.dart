@@ -33,6 +33,7 @@ class PathRouter extends Router {
   @override
   void register() {
     Route.get('api/hook', (DoxRequest req) => 'hook');
+    Route.get('apix', (DoxRequest req) => 'apix');
     Route.get('page', (DoxRequest req) => 'page');
     Route.get(
       'go',
@@ -137,7 +138,15 @@ void main() {
     await TelescopeStore(c).clear();
     int port = client.baseUri.port;
     expect(await raw(port, '/api//hook'), contains('200'));
-    expect(await raw(port, '//telescope/requests'), isNotEmpty);
+    // the router serves these as the dashboard: not recorded
+    for (String target in <String>[
+      '/telescope//requests',
+      '/./telescope/requests',
+      '/x/../telescope/requests',
+      '/%74elescope/requests',
+    ]) {
+      expect(await raw(port, target), contains('200'), reason: target);
+    }
     await raw(
       port,
       '/page',
@@ -185,7 +194,7 @@ void main() {
     addTearDown(client.close);
     await TelescopeStore(c).clear();
     int port = client.baseUri.port;
-    await raw(port, '/admin//telescope/requests');
+    expect(await raw(port, '/admin//telescope/requests'), contains('200'));
     await raw(port, '/page');
     List<StoredEntry> requests = await stored(c, EntryType.request);
     expect(requests.map((StoredEntry e) => e.content['uri']), <String>[
@@ -262,5 +271,35 @@ void main() {
       headers: form,
     )).expectStatus(403);
     await TelescopeStore(c).unmonitor('x');
+  });
+
+  test('A5 (r6): an ignored prefix is a whole path part', () async {
+    DoxTestClient client = await DoxTestClient.start(
+      AppConfig(
+        appKey: 'k' * 32,
+        routers: <Router>[PathRouter()],
+        providers: <DoxProvider>[
+          TelescopeProvider(
+            TelescopeConfig(
+              enabled: true,
+              connection: c,
+              authorize: allowAll,
+              filter: keepAll,
+              ignorePaths: <String>['/api'],
+              flushInterval: const Duration(milliseconds: 5),
+            ),
+          ),
+        ],
+      ),
+    );
+    addTearDown(client.close);
+    await TelescopeStore(c).clear();
+    int port = client.baseUri.port;
+    expect(await raw(port, '/api/hook'), contains('200'));
+    expect(await raw(port, '/apix'), contains('200'));
+    List<StoredEntry> requests = await stored(c, EntryType.request);
+    expect(requests.map((StoredEntry e) => e.content['uri']), <String>[
+      '/apix',
+    ]);
   });
 }

@@ -81,8 +81,10 @@ Telescope replaces these values with `********` before it writes them:
 - the fields of `hiddenFields`, at all depths of the input, the session, the answer, the cache values, the log data and the query values: `password`, `password_confirmation`, `current_password`, `token`, `access_token`, `refresh_token`, `secret`, `client_secret`, `api_key`, `_token` and `csrf_token`
 - the passwords of the Redis commands `AUTH`, `HELLO`, `MIGRATE ... AUTH`, `CONFIG SET` and `ACL SETUSER`, and the user and password in an HTTP client URL
 - the hidden headers of an HTTP client request and of its answer
-- the secrets in the query and the fragment of a URL in the headers `Referer`, `Location`, `Content-Location` and `Refresh`, for a request, its answer and the HTTP client. A value that is not a URL is stored as `********`.
+- the secrets in the query and the fragment of a URL in the headers `Referer`, `Location`, `Content-Location` and `Refresh`, for a request, its answer and the HTTP client.
 - the secrets in the query of a URL in a field named `url`, `uri`, `href`, `link`, `redirect`, `redirect_url`, `redirect_uri`, `return_url`, `callback_url`, `location` or `referer` (for example in the data of a job)
+
+Telescope changes only the parts of a URL that can hold a secret: the user and password, the fragment (`#...`) and the values of the hidden fields in the query. The rest of the text stays as it was. A text with no `?`, `#` or `@` (for example `Conference Room A`) does not change. A text that is not a URL but has one of these characters is stored up to that character, then `********`.
 
 The names have no case. Give your own lists to change them.
 
@@ -228,7 +230,8 @@ A URL that is not valid, or a `DB_CONNECTION` that is not `sqlite`, `postgres` o
 - Each watcher listens to a hook of Dox or of a package: the global middleware, `SqlQueryBuilder().listen`, `ExceptionHandler.listen`, `Logger.listen`, `QueueEvent`, `JobMiddleware.global`, `Scheduler.around` and the failure hook of each task, `CacheStore.listen`, `Gate.after`, `DoxHttpClient.requestListener`, `Mail.onSent`, `Notification.sentListener`, `Model.listenEvents`, `RedisConnection.commandListener`, `ViewEngine.renderListener` and `Inertia.renderListener`.
 - The dashboard routes are in a router of the app container. Thus the global middleware of the app runs on them too. `authorize` runs after it.
 - The request middleware runs the request in a `Zone` with a new batch id. Thus two requests at the same time keep their own entries. A job and a task get a batch id of their own in the same way.
-- Entries wait in memory. A timer writes them in batches. A request never waits for a write. A failed write drops the entries and never stops the request.
+- Entries wait in memory. A timer writes them in batches. A request never waits for a write. A failed write drops the entries and never stops the request. When a write of many rows fails, Telescope writes the rows again one at a time, and drops only the rows that fail.
+- A batch id or a family hash longer than 32 characters (for example a UUID) is stored as a hash of it, so the entries of one batch stay together. A tag is cut at 255 characters.
 - Telescope does not record its own queries. It does not record the requests to the dashboard and to `ignorePaths`, and it does not record what runs inside them (for example the queries of an auth middleware).
 - Each isolate records and writes by itself. A queue worker in another process writes to the same tables. The dashboard reads the tables. This works with `CoreFlags.isolateGroups` on and off.
 - In a queue worker or a scheduler process, Telescope records only inside a job or a task. The queries of an idle worker are not recorded.
