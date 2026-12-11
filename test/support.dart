@@ -4,7 +4,8 @@ import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
 
-/// SQLite always runs. Postgres runs when `PG_PORT` is set.
+/// SQLite always runs. Postgres runs when `PG_PORT` is set, MySQL when
+/// `MYSQL_PORT` is set.
 Map<String, String> env = Platform.environment;
 
 DatabaseConfig dbConfig = DatabaseConfig(
@@ -30,6 +31,15 @@ DatabaseConfig dbConfig = DatabaseConfig(
       database: 'postgres',
       debug: false,
     ),
+    'mysql': ConnectionConfig(
+      driver: Driver.mysql,
+      host: '127.0.0.1',
+      port: int.parse(env['MYSQL_PORT'] ?? '3306'),
+      user: env['MYSQL_USER'] ?? 'root',
+      password: env['MYSQL_PASSWORD'] ?? 'password',
+      database: env['MYSQL_DATABASE'] ?? 'dox_test',
+      debug: false,
+    ),
   },
 );
 
@@ -37,6 +47,7 @@ DatabaseConfig dbConfig = DatabaseConfig(
 List<String> get connections => <String>[
   'telescope',
   if (env['PG_PORT'] != null) 'postgres',
+  if (env['MYSQL_PORT'] != null) 'mysql',
 ];
 
 /// Remake the Telescope tables on [connection].
