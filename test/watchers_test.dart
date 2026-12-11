@@ -214,6 +214,58 @@ void main() {
     expect(await TelescopeStore(c).tagsOf(runs.last.uuid), contains('failed'));
   });
 
+  test(
+    'a worker keeps batch events and jobs that failed before they ran',
+    () async {
+      Dox().isWebServer = false;
+      addTearDown(() => Dox().isWebServer = true);
+      Batch batch(int failed) => Batch(
+        id: 'b1',
+        name: 'import',
+        totalJobs: 3,
+        pendingJobs: 0,
+        failedJobs: failed,
+        createdAt: DateTime.now(),
+      );
+      await QueueEvent(QueueEventType.batchDispatched, batch: batch(0)).fire();
+      await QueueEvent(QueueEventType.batchFinished, batch: batch(0)).fire();
+      await QueueEvent(
+        QueueEventType.batchFailed,
+        batch: batch(1),
+        error: StateError('one failed'),
+      ).fire();
+      await QueueEvent(QueueEventType.batchCancelled, batch: batch(1)).fire();
+      List<StoredEntry> batches = await stored(c, EntryType.batch);
+      expect(batches.map((StoredEntry e) => e.content['status']), <String>[
+        'dispatched',
+        'finished',
+        'failed',
+        'cancelled',
+      ]);
+      expect(batches[2].content['error'], 'Bad state: one failed');
+      expect(batches[2].content['failed_jobs'], 1);
+      expect(
+        await TelescopeStore(c).tagsOf(batches[2].uuid),
+        contains('failed'),
+      );
+      // a job the worker could not read: no job object, no job zone
+      await QueueEvent(
+        QueueEventType.failed,
+        name: 'Gone',
+        id: 'j1',
+        queue: 'default',
+        attempts: 3,
+        error: StateError('no codec'),
+        stack: StackTrace.current,
+      ).fire();
+      StoredEntry job = (await stored(c, EntryType.job)).single;
+      expect(job.content['status'], 'failed');
+      expect(job.content['name'], 'Gone');
+      StoredEntry error = (await stored(c, EntryType.exception)).single;
+      expect(error.batchId, job.batchId);
+    },
+  );
+
   test('outside a request, job or task a worker records nothing', () async {
     Dox().isWebServer = false;
     addTearDown(() => Dox().isWebServer = true);
