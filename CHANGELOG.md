@@ -9,4 +9,8 @@
 - New: `hiddenHeaders` and `hiddenFields` hide secret values before they are stored. `maxContentBytes` cuts long values.
 - New: `filter`, `filterBatch` and `tag`. Outside the local environments, the default filter keeps only problems.
 - New: `pruneHours` and `maxEntries` remove old entries.
-- New: `dox telescope:table`, `dox telescope:prune [--hours=24]` and `dox telescope:clear`.
+- New: `dox telescope:table`, `dox telescope:prune [--hours=24]` and `dox telescope:clear`. Prune and clear use `--url`, then `TELESCOPE_DATABASE_URL`, then the database of the migrations.
+- New: `TelescopeEntry` and `Telescope.record(entry)` for the entries of an app or a package.
+- New: `hiddenKeyPrefixes` hides the session, rate limit and login throttle keys of the cache and Redis entries, and their values. The query strings of URLs are hidden like the input fields.
+- New: `maxEntryBytes` caps the JSON of one entry, and `maxBufferBytes` caps the memory of each isolate. Both count UTF-8 bytes.
+- New: the dashboard routes run the global middleware of the app.

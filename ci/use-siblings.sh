@@ -38,6 +38,7 @@ siblings=(
   "dox-scheduler dox_scheduler:."
   "dox-mailer dox_mailer:."
   "dox-view dox_view:."
+  "dox-inertia dox_inertia:."
 )
 
 if [ "${GITHUB_REF_TYPE:-}" = tag ]; then

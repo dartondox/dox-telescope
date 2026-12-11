@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show ProcessInfo;
 
 import 'package:dox_core/dox_core.dart';
+import 'package:dox_core/isolate/group_identity.dart';
 
 import '../entry.dart';
 import '../telescope.dart';
@@ -10,30 +12,28 @@ import '../watcher.dart';
 /// Records each request that matched a route: method, path, route,
 /// status, time, headers, input, session, user, answer and memory.
 ///
-/// It adds one global middleware. The middleware runs the request in a
-/// zone with a new batch id, so the queries, logs and exceptions of the
-/// request get its id. The requests to `TelescopeConfig.path` and
-/// `ignorePaths` are not recorded.
+/// The global middleware of Telescope (`TelescopeMiddleware`) runs the
+/// request in a zone with a new batch id, so the queries, logs and
+/// exceptions of the request get its id. The requests to
+/// `TelescopeConfig.path` and `ignorePaths` are not recorded, and nothing
+/// that runs inside them is.
 class RequestWatcher extends Watcher {
   RequestWatcher({this.slowMs = 1000});
 
   /// a request slower than this gets the tag `slow`
   final int slowMs;
 
-  late final TelescopeMiddleware _middleware = TelescopeMiddleware(this);
-
   @override
   EntryType get type => EntryType.request;
 
   @override
-  void start() => Dox().addGlobalMiddleware(_middleware);
+  void start() {}
 
-  /// `Dox` clears the global middleware at each start
   @override
   void stop() {}
 
   /// true when [path] is the dashboard or an ignored path
-  bool ignored(String path) {
+  static bool ignored(String path) {
     List<String> paths = <String>[
       Telescope.config?.path ?? '/telescope',
       ...?Telescope.config?.ignorePaths,
@@ -58,40 +58,42 @@ class RequestWatcher extends Watcher {
     Map<String, Object?> session = <String, Object?>{};
     if (req.hasSession) {
       try {
-        session = Telescope.safe(req.session.all()) as Map<String, Object?>;
+        session = req.session.all() as Map<String, Object?>;
       } catch (_) {
         // a broken session store must not stop the record
       }
     }
     Object? payload;
     try {
-      payload = Telescope.safe(req.all());
+      payload = req.all();
     } catch (_) {
       payload = null;
     }
     List<String> tags = <String>['status:$status'];
     if (userId != null) tags.add('Auth:$userId');
     if (time.inMilliseconds >= slowMs) tags.add('slow');
-    Telescope.record(
+    recordContent(
       EntryType.request,
       <String, Object?>{
         'method': req.method,
-        'uri': req.uri.toString(),
+        'uri': maskUri(req.uri),
         'route': req.route.path,
         'controller_action': req.route.name,
         'status': status,
         'duration': time.inMicroseconds / 1000,
         'ip': req.ip(),
         'user': userId == null ? null : '$userId',
-        'headers': Telescope.hideHeaders(_headers(req)),
+        'headers': hideHeaders(_headers(req)),
         'payload': payload,
         'session': session,
-        'response_headers': Telescope.hideHeaders(<String, Object?>{
+        'response_headers': hideHeaders(<String, Object?>{
           for (MapEntry<String, dynamic> e in res.headers.entries)
             e.key.toLowerCase(): '${e.value}',
         }),
         'response': _body(res.getContent()),
         'memory': ProcessInfo.currentRss ~/ (1024 * 1024),
+        'isolate': Dox().isolateId,
+        'isolate_group': GroupIdentity.current != null,
       },
       tags: tags,
       batchId: batch,
@@ -119,31 +121,66 @@ class RequestWatcher extends Watcher {
 
   static Object? _body(Object? content) {
     if (content == null) return null;
-    if (content is String) return Telescope.cut(content);
-    if (content is Map || content is List) return Telescope.safe(content);
+    // a JSON text is stored as JSON, so its hidden fields are hidden
+    if (content is String) return _jsonOrText(content);
+    if (content is Map || content is List) return content;
     if (content is Stream) return '[stream]';
-    if (content is IHttpException) return Telescope.safe(content.toResponse());
+    if (content is IHttpException) return content.toResponse();
     return Telescope.cut('$content');
+  }
+
+  static Object? _jsonOrText(String text) {
+    String t = text.trimLeft();
+    // a huge text is cut, not parsed: the parse would cost the request
+    int max = Telescope.config?.maxEntryBytes ?? 64 * 1024;
+    if (text.length <= max * 4 && (t.startsWith('{') || t.startsWith('['))) {
+      try {
+        return const JsonDecoder().convert(text);
+      } catch (_) {
+        // not JSON: the text, cut
+      }
+    }
+    return text;
   }
 }
 
-/// The global middleware of [RequestWatcher]. Not for app code.
+/// The global middleware of Telescope. `TelescopeProvider` adds it when
+/// Telescope is on. Not for app code.
+///
+/// The dashboard and the ignored paths run with no recording, with all
+/// the middleware after this one. Any other request runs in a batch of
+/// its own and is recorded when a [RequestWatcher] is on.
 class TelescopeMiddleware implements IDoxNextMiddleware {
-  TelescopeMiddleware(this.watcher);
-
-  final RequestWatcher watcher;
+  const TelescopeMiddleware();
 
   @override
   Future<DoxResponse> handle(DoxRequest req, Next next) async {
-    if (!Telescope.isOn || watcher.ignored(req.uri.path)) return next();
+    if (!Telescope.isOn) return next();
+    if (RequestWatcher.ignored(req.uri.path)) {
+      return Telescope.withoutRecording(next);
+    }
+    RequestWatcher? watcher = _watcher();
     String batch = IncomingEntry.newId();
     Stopwatch watch = Stopwatch()..start();
-    DoxResponse res = await Telescope.runInBatch(next, batchId: batch);
     try {
-      watcher.record(req, res, watch.elapsed, batch);
-    } catch (_) {
-      // a record never breaks the request
+      DoxResponse res = await Telescope.runInBatch(next, batchId: batch);
+      if (watcher != null) {
+        try {
+          watcher.record(req, res, watch.elapsed, batch);
+        } catch (_) {
+          // a record never breaks the request
+        }
+      }
+      return res;
+    } finally {
+      Telescope.endBatch(batch);
     }
-    return res;
+  }
+
+  static RequestWatcher? _watcher() {
+    for (Watcher w in Telescope.config?.watchers ?? const <Watcher>[]) {
+      if (w is RequestWatcher) return w;
+    }
+    return null;
   }
 }

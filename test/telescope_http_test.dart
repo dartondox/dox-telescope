@@ -55,10 +55,12 @@ class AppRouter extends Router {
 
 void main() {
   late DoxTestClient client;
-  const String c = 'telescope';
+  String c = testConnection;
 
   setUpAll(() async {
     SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
+    // like a real server: entries outside a batch are kept too
+    Dox().isWebServer = true;
     await remakeTables(c);
     DBDriver db = SqlQueryBuilder().getDBDriver();
     await db.execute('CREATE TABLE items (id INTEGER, name TEXT)');

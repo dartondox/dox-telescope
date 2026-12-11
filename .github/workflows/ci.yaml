@@ -10,8 +10,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The tests run on SQLite, and on Postgres (PG_PORT) and Redis
-    # (REDIS_PORT) when they are set.
+    # The HTTP and dashboard tests run on each database of the matrix.
+    # The store tests run on SQLite, Postgres (PG_PORT) and MySQL
+    # (MYSQL_PORT); the Redis checks need REDIS_PORT.
+    strategy:
+      fail-fast: false
+      matrix:
+        connection: [telescope, postgres, mysql]
+    name: test (${{ matrix.connection }})
     services:
       postgres:
         image: postgres:16
@@ -19,13 +25,24 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports: ['5432:5432']
         options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: password
+          MYSQL_DATABASE: dox_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ppassword"
+          --health-interval 2s --health-retries 30
       redis:
         image: redis:8-alpine
         ports: ['6379:6379']
         options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
     env:
       PG_PORT: 5432
+      MYSQL_PORT: 3306
       REDIS_PORT: 6379
+      TELESCOPE_TEST_CONNECTION: ${{ matrix.connection }}
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1

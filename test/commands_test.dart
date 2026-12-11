@@ -67,4 +67,32 @@ void main() {
     await TelescopeClearCommand(driver: db).run(<String>[]);
     expect(await store.list(EntryType.log), isEmpty);
   });
+
+  test('the commands use the driver they get, not the default', () async {
+    SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
+    await remakeTables('sqlite');
+    await remakeTables('telescope');
+    IncomingEntry entry() => IncomingEntry(EntryType.log, <String, Object?>{});
+    await TelescopeStore(null).insert(<IncomingEntry>[entry()]);
+    await TelescopeStore('telescope').insert(<IncomingEntry>[entry()]);
+    DBDriver other = SqlQueryBuilder().getDBDriver('telescope');
+    await TelescopeClearCommand(driver: other).run(<String>[]);
+    expect(await TelescopeStore('telescope').list(EntryType.log), isEmpty);
+    expect(await TelescopeStore(null).list(EntryType.log), hasLength(1));
+  });
+
+  test('--url picks the database', () async {
+    Directory dir = Directory.systemTemp.createTempSync('telescope_url_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    String file = '${dir.path}/t.sqlite';
+    DBDriver db = ConnectionConfig(
+      driver: Driver.sqlite,
+      database: file,
+      debug: false,
+    ).createDriver();
+    await TelescopeTables.up(Schema(db));
+    await db.close();
+    await TelescopeClearCommand().run(<String>['--url=sqlite://$file']);
+    expect(exitCode, 0);
+  });
 }

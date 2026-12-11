@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:dox_core/dox_core.dart' show Dox;
+import 'package:dox_orm/dox_orm.dart' show SqlQueryBuilder;
 
 import 'entry.dart';
 import 'recorder.dart';
+import 'shaper.dart';
 import 'store.dart';
 import 'telescope_config.dart';
 import 'watcher.dart';
@@ -16,8 +17,10 @@ class Telescope {
   static TelescopeConfig? _config;
   static Recorder? _recorder;
   static Set<EntryType> _types = <EntryType>{};
+  static Set<String> _hiddenFields = <String>{};
+  static List<String> _hiddenHeaders = <String>[];
 
-  /// zone key of the batch id of the running request, job or command
+  /// zone key of the batch id of the running request, job or task
   static final Object _batchKey = Object();
 
   /// zone key of the work of Telescope itself, which is never recorded
@@ -41,8 +44,17 @@ class Telescope {
       return;
     }
     _config = config;
+    _hiddenFields = <String>{
+      for (String f in config.hiddenFields) f.toLowerCase(),
+    };
+    _hiddenHeaders = <String>[
+      for (String h in config.hiddenHeaders) h.toLowerCase(),
+    ];
     _recorder = Recorder(config, TelescopeStore(config.connection));
     _types = <EntryType>{for (Watcher w in config.watchers) w.type};
+    // the ORM provider may close the pools before this provider shuts
+    // down: write what is left first
+    SqlQueryBuilder.beforeClose(flush);
     for (Watcher watcher in config.watchers) {
       watcher.start();
     }
@@ -76,33 +88,22 @@ class Telescope {
   /// true when [type] has a watcher and Telescope is on
   static bool watches(EntryType type) => _types.contains(type);
 
-  /// Record an entry. It is kept in memory and written later, never on
+  /// Record [entry]. It is kept in memory and written later, never on
   /// the way of the request. It does nothing when Telescope is off, when
-  /// no watcher of [type] is on, or inside the work of Telescope itself.
-  /// [batchId] is the batch of the running request, job or command when
-  /// it is not given.
-  static void record(
-    EntryType type,
-    Map<String, Object?> content, {
-    List<String>? tags,
-    String? familyHash,
-    String? batchId,
-  }) {
-    Recorder? recorder = _recorder;
-    if (recorder == null || !_types.contains(type) || isOwnWork) return;
-    String? batch = batchId ?? currentBatchId;
-    // A worker or scheduler process records only inside a job or a task,
-    // like the web server only inside a request: its polling queries and
-    // its idle Redis calls are not entries.
-    if (batch == null && !Dox().isWebServer) return;
-    recorder.add(
-      IncomingEntry(
-        type,
-        content,
-        tags: tags,
-        familyHash: familyHash,
-        batchId: batch ?? IncomingEntry.newId(),
-      ),
+  /// no watcher of its type is on, or inside the work of Telescope
+  /// itself. [batchId] is the batch of the running request, job or task
+  /// when it is not given.
+  ///
+  /// Hidden fields are hidden and long values are cut, like for the
+  /// entries of Telescope itself.
+  static void record(TelescopeEntry entry, {String? batchId}) {
+    if (!watches(entry.type)) return;
+    recordContent(
+      entry.type,
+      entry.toJson(),
+      tags: entry.tags,
+      familyHash: entry.familyHash,
+      batchId: batchId,
     );
   }
 
@@ -113,21 +114,23 @@ class Telescope {
   /// ```
   static void dump(Object? value) {
     if (!watches(EntryType.dump)) return;
-    record(EntryType.dump, <String, Object?>{'dump': safe(value)});
+    recordContent(EntryType.dump, <String, Object?>{'dump': value});
   }
 
-  /// the batch id of the running request, job or command, or null
+  /// the batch id of the running request, job or task, or null
   static String? get currentBatchId => Zone.current[_batchKey] as String?;
 
   /// Run [body] as one batch: the entries it records get [batchId] (a
-  /// new id when it is not given). The watchers of requests, jobs and
-  /// commands call it.
+  /// new id when it is not given). End it with [endBatch]. The watchers
+  /// of requests, jobs and tasks call both.
   static R runInBatch<R>(R Function() body, {String? batchId}) {
-    return runZoned(
-      body,
-      zoneValues: <Object, Object>{_batchKey: batchId ?? IncomingEntry.newId()},
-    );
+    String id = batchId ?? IncomingEntry.newId();
+    _recorder?.openBatch(id);
+    return runZoned(body, zoneValues: <Object, Object>{_batchKey: id});
   }
+
+  /// The batch [batchId] is done: its entries may be written.
+  static void endBatch(String batchId) => _recorder?.endBatch(batchId);
 
   /// true inside [withoutRecording]
   static bool get isOwnWork => Zone.current[_ownKey] == true;
@@ -141,62 +144,97 @@ class Telescope {
   /// Write the entries in memory now.
   static Future<void> flush() async => _recorder?.flush();
 
-  // ---- helpers for watchers ----
+  /// what hidden values are stored as
+  static const String hidden = Shaper.hidden;
 
-  static const String hidden = '********';
+  /// [text] cut to `TelescopeConfig.maxContentBytes` UTF-8 bytes
+  static String cut(String text) =>
+      Shaper.cutBytes(text, _config?.maxContentBytes ?? 16 * 1024);
+}
 
-  /// [headers] with the values of `hiddenHeaders` hidden
-  static Map<String, Object?> hideHeaders(Map<String, Object?> headers) {
-    List<String> names = _config?.hiddenHeaders ?? const <String>[];
-    return <String, Object?>{
-      for (MapEntry<String, Object?> e in headers.entries)
-        e.key: _has(names, e.key) ? hidden : safe(e.value),
-    };
+/// Record an entry from a watcher of this package. Not exported: watchers
+/// of an app use `Telescope.record` with a `TelescopeEntry`.
+void recordContent(
+  EntryType type,
+  Map<String, Object?> content, {
+  List<String>? tags,
+  String? familyHash,
+  String? batchId,
+}) {
+  Recorder? recorder = Telescope._recorder;
+  TelescopeConfig? config = Telescope._config;
+  if (recorder == null ||
+      config == null ||
+      !Telescope._types.contains(type) ||
+      Telescope.isOwnWork) {
+    return;
   }
+  String? batch = batchId ?? Telescope.currentBatchId;
+  // A worker or scheduler process records only inside a job or a task,
+  // like the web server only inside a request: its polling queries and
+  // its idle Redis calls are not entries.
+  if (batch == null && !Dox().isWebServer) return;
+  Shaper shaper = Shaper(
+    hiddenFields: Telescope._hiddenFields,
+    maxValueBytes: config.maxContentBytes,
+    maxEntryBytes: config.maxEntryBytes,
+  );
+  Map<String, Object?> safe = shaper.shape(content);
+  recorder.add(
+    IncomingEntry(
+      type,
+      safe,
+      tags: <String>[...?tags],
+      familyHash: familyHash,
+      batchId: batch ?? IncomingEntry.newId(),
+    )..size = shaper.used,
+  );
+}
 
-  /// [value] made safe to store: JSON values only, the fields of
-  /// `hiddenFields` hidden at any depth, long text cut
-  static Object? safe(Object? value, [int depth = 0]) {
-    if (value == null || value is num || value is bool) return value;
-    if (value is String) return cut(value);
-    if (depth > 8) return '[too deep]';
-    if (value is Map) {
-      List<String> names = _config?.hiddenFields ?? const <String>[];
-      return <String, Object?>{
-        for (MapEntry<Object?, Object?> e in value.entries)
-          '${e.key}': _has(names, '${e.key}')
-              ? hidden
-              : safe(e.value, depth + 1),
-      };
+/// [headers] with the values of `hiddenHeaders` hidden. Not exported.
+Map<String, Object?> hideHeaders(Map<String, Object?> headers) {
+  List<String> names = Telescope._hiddenHeaders;
+  return <String, Object?>{
+    for (MapEntry<String, Object?> e in headers.entries)
+      e.key: names.contains(e.key.toLowerCase()) ? Telescope.hidden : e.value,
+  };
+}
+
+/// [uri] as text, with the values of hidden fields in its query hidden,
+/// and no user info. Not exported.
+String maskUri(Uri uri) {
+  Uri out = uri.userInfo.isEmpty ? uri : uri.replace(userInfo: '');
+  if (!out.hasQuery) return '$out';
+  Set<String> names = Telescope._hiddenFields;
+  bool any = false;
+  for (String key in out.queryParametersAll.keys) {
+    if (names.contains(key.toLowerCase())) any = true;
+  }
+  if (!any) return '$out';
+  // by hand: `replace(queryParameters:)` would encode `********`
+  String query = out.query
+      .split('&')
+      .map((String part) {
+        int eq = part.indexOf('=');
+        String key = Uri.decodeQueryComponent(
+          eq < 0 ? part : part.substring(0, eq),
+        );
+        if (!names.contains(key.toLowerCase())) return part;
+        return '${eq < 0 ? part : part.substring(0, eq)}=${Telescope.hidden}';
+      })
+      .join('&');
+  return '${out.replace(query: query)}';
+}
+
+/// The part of [key] up to the first hidden key prefix, then
+/// `********`. Null when [key] has none. Not exported.
+String? hiddenKey(String key) {
+  for (String prefix
+      in Telescope._config?.hiddenKeyPrefixes ?? const <String>[]) {
+    int at = key.indexOf(prefix);
+    if (at >= 0) {
+      return '${key.substring(0, at + prefix.length)}${Telescope.hidden}';
     }
-    if (value is Iterable) {
-      return <Object?>[for (Object? v in value.take(100)) safe(v, depth + 1)];
-    }
-    if (value is DateTime) return value.toIso8601String();
-    return cut('$value');
   }
-
-  /// [text] cut to `maxContentBytes`
-  static String cut(String text) {
-    int max = _config?.maxContentBytes ?? 16 * 1024;
-    if (text.length <= max) return text;
-    return '${text.substring(0, max)}... (${text.length - max} more)';
-  }
-
-  /// [value] as JSON text, cut. For a body that is a map or a list.
-  static String jsonText(Object? value) {
-    try {
-      return cut(const JsonEncoder().convert(safe(value)));
-    } catch (_) {
-      return cut('$value');
-    }
-  }
-
-  static bool _has(List<String> names, String key) {
-    String k = key.toLowerCase();
-    for (String name in names) {
-      if (name.toLowerCase() == k) return true;
-    }
-    return false;
-  }
+  return null;
 }

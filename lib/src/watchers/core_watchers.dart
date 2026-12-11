@@ -27,6 +27,7 @@ List<Watcher> defaultWatchers() => <Watcher>[
   ModelWatcher(),
   RedisWatcher(),
   ViewWatcher(),
+  InertiaWatcher(),
 ];
 
 /// Records each query of every connection: SQL, values, time and
@@ -51,12 +52,12 @@ class QueryWatcher extends Watcher {
     if (Telescope.isOwnWork) return;
     double ms = e.time.inMicroseconds / 1000;
     bool slow = ms >= slowMs;
-    Telescope.record(
+    recordContent(
       EntryType.query,
       <String, Object?>{
         'connection': e.connection,
         'sql': Telescope.cut(e.sql),
-        'bindings': Telescope.safe(e.bindings),
+        'bindings': e.bindings,
         'time': ms,
         'slow': slow,
       },
@@ -87,7 +88,7 @@ class ExceptionWatcher extends Watcher {
     String trace = stack.toString();
     String place = _place(trace);
     String kind = '${error.runtimeType}';
-    Telescope.record(
+    recordContent(
       EntryType.exception,
       <String, Object?>{
         'class': kind,
@@ -133,12 +134,12 @@ class LogWatcher extends Watcher {
 
   void onLog(LogEvent e) {
     if (Telescope.isOwnWork || !Logger.shouldLog(e.level, level)) return;
-    Telescope.record(
+    recordContent(
       EntryType.log,
       <String, Object?>{
         'level': e.level,
         'message': Telescope.cut('${e.message}'),
-        'context': Telescope.safe(e.data),
+        'context': e.data,
         'source': e.tag,
       },
       tags: <String>[e.level],

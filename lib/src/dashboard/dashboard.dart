@@ -10,6 +10,16 @@ import '../telescope_config.dart';
 import 'html.dart';
 import 'views.dart';
 
+/// The router of the dashboard. `TelescopeDashboard.register` adds it.
+class TelescopeRouter extends Router {
+  TelescopeRouter(this.dashboard);
+
+  final TelescopeDashboard dashboard;
+
+  @override
+  void register() => dashboard.routes();
+}
+
 /// The routes of the dashboard at `TelescopeConfig.path`. Plain HTML,
 /// rendered here; no script, no file from another site.
 ///
@@ -29,8 +39,17 @@ class TelescopeDashboard {
 
   static const int perPage = 50;
 
-  /// add the routes
+  /// add the routes: a router in the container, so the global
+  /// middleware of the app runs on them too (eg. a block or a session).
+  /// Call it in `setup()` of a provider.
   void register() {
+    Dox().ioc.router<TelescopeRouter>(
+      (IocContainer c) => TelescopeRouter(this),
+    );
+  }
+
+  /// the routes, with `TelescopeConfig.middleware` before each one
+  void routes() {
     List<Object> mw = config.middleware;
     String b = base.substring(1);
     Route.get(b, <dynamic>[...mw, home]);

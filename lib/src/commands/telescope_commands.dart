@@ -60,11 +60,13 @@ class CreateTelescopeTables extends Migration {
 ''';
 }
 
-/// The database of the `dox` commands, from `.env`, like the migrations:
-/// `DATABASE_URL`, or `DB_CONNECTION`, `DB_HOST`, `DB_PORT`,
-/// `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE`.
+/// The database of the `dox` commands. The first one that is set:
+/// `--url=<database url>`, the env key `TELESCOPE_DATABASE_URL` (for
+/// tables on another connection than the default one), then the
+/// database of the migrations: `DATABASE_URL`, or `DB_CONNECTION`,
+/// `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE`.
 abstract class TelescopeDbCommand extends Command {
-  /// [driver] for tests; else one is opened from `.env`
+  /// [driver] for tests; else one is opened from the options or `.env`
   TelescopeDbCommand({this.driver});
 
   final DBDriver? driver;
@@ -73,31 +75,59 @@ abstract class TelescopeDbCommand extends Command {
 
   @override
   Future<void> run(List<String> args) async {
+    List<String> rest = <String>[
+      for (String a in args)
+        if (!a.startsWith('--url=')) a,
+    ];
+    String? url;
+    for (String a in args) {
+      if (a.startsWith('--url=')) url = a.substring(6);
+    }
     DBDriver? given = driver;
-    DBDriver db = given ?? _fromEnv().createDriver();
+    DBDriver db;
     try {
-      SqlQueryBuilder sql = SqlQueryBuilder();
-      if (given == null) sql.dbDriver = db;
-      await work(TelescopeStore(null), args);
+      db = given ?? _config(url).createDriver();
+    } on ArgumentError catch (error) {
+      print(error.message);
+      exitCode = 1;
+      return;
+    }
+    // the store runs on the default connection: [db] for this command
+    SqlQueryBuilder sql = SqlQueryBuilder();
+    DBDriver? before = _defaultOf(sql);
+    sql.dbDriver = db;
+    try {
+      await work(TelescopeStore(null), rest);
     } on ArgumentError catch (error) {
       print(error.message);
       exitCode = 1;
     } finally {
+      if (before != null) sql.dbDriver = before;
       if (given == null) await db.close();
     }
   }
 
-  // ponytail: the same keys as DbConnection.config of dox_migration,
-  // which is not exported
-  static ConnectionConfig _fromEnv() {
+  static DBDriver? _defaultOf(SqlQueryBuilder sql) {
+    try {
+      return sql.dbDriver;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static ConnectionConfig _config(String? url) {
     Env().load();
     String get(String key, String fallback) {
       String value = Env.get<String>(key);
       return value.isEmpty ? fallback : value;
     }
 
-    String url = get('DATABASE_URL', '');
-    if (url.isNotEmpty) return ConnectionConfig.fromUrl(url);
+    String own = url ?? get('TELESCOPE_DATABASE_URL', '');
+    if (own.isNotEmpty) return ConnectionConfig.fromUrl(own);
+    // ponytail: the same keys as DbConnection.config of dox_migration,
+    // which is not exported
+    String main = get('DATABASE_URL', '');
+    if (main.isNotEmpty) return ConnectionConfig.fromUrl(main);
     Driver driver = switch (get('DB_CONNECTION', 'sqlite')) {
       'mysql' => Driver.mysql,
       'postgres' => Driver.postgres,
@@ -131,7 +161,7 @@ class TelescopePruneCommand extends TelescopeDbCommand {
   String get description => 'Remove old Telescope entries';
 
   @override
-  String get usage => 'telescope:prune [--hours=24]';
+  String get usage => 'telescope:prune [--hours=24] [--url=<database url>]';
 
   @override
   Future<void> work(TelescopeStore store, List<String> args) async {
@@ -161,6 +191,9 @@ class TelescopeClearCommand extends TelescopeDbCommand {
 
   @override
   String get description => 'Remove all Telescope entries';
+
+  @override
+  String get usage => 'telescope:clear [--url=<database url>]';
 
   @override
   Future<void> work(TelescopeStore store, List<String> args) async {

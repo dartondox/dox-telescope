@@ -1,6 +1,7 @@
 import 'package:dox_core/dox_core.dart';
 
 import 'dashboard/dashboard.dart';
+import 'watchers/request_watcher.dart';
 import 'telescope.dart';
 import 'telescope_config.dart';
 
@@ -24,7 +25,10 @@ class TelescopeProvider extends DoxProvider {
   @override
   void setup() {
     Telescope.start(config);
-    if (config.enabled) TelescopeDashboard(config).register();
+    if (!config.enabled) return;
+    // first: the dashboard and the ignored paths run with no recording
+    Dox().addGlobalMiddleware(const TelescopeMiddleware());
+    TelescopeDashboard(config).register();
   }
 
   @override

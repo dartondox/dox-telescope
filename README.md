@@ -4,7 +4,7 @@ A debug dashboard for [Dox](https://dartondox.dev) apps. It records what the app
 
 - requests, queries, exceptions and logs
 - jobs and batches of `dox_queue`, and the tasks of `dox_scheduler`
-- cache calls, `Gate` checks, outgoing HTTP requests, emails, notifications, model writes, Redis commands and view renders
+- cache calls, `Gate` checks, outgoing HTTP requests, emails, notifications, model writes, Redis commands, view renders and Inertia pages
 - the values that you give to `Telescope.dump()`
 
 Each entry has a batch id. The queries, logs and exceptions of a request (or of a job or a task) have the id of that request. The page of the request shows them.
@@ -73,13 +73,20 @@ The buttons send a `POST`. A `POST` from another site gets `403`: the dashboard 
 
 Telescope replaces these values with `********` before it writes them:
 
+- the values of the hidden fields in the query string of a request URL and of an HTTP client URL
+- the part after `session:`, `rate_limit:` and `auth:throttle:` in a cache key or a Redis key (`hiddenKeyPrefixes`). Telescope does not write the value of such a key. Thus a session id and the data of a session never go into the tables.
 - the headers of `hiddenHeaders`: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-csrf-token`, `x-xsrf-token` and `x-api-key`
 - the fields of `hiddenFields`, at all depths of the input, the session, the answer, the cache values, the log data and the query values: `password`, `password_confirmation`, `current_password`, `token`, `access_token`, `refresh_token`, `secret`, `client_secret`, `api_key`, `_token` and `csrf_token`
-- the arguments of the Redis `AUTH` and `HELLO` commands, and the user and password in an HTTP client URL
+- the passwords of the Redis commands `AUTH`, `HELLO`, `MIGRATE ... AUTH`, `CONFIG SET` and `ACL SETUSER`, and the user and password in an HTTP client URL
+- the hidden headers of an HTTP client request and of its answer
 
 The names have no case. Give your own lists to change them.
 
-A text that is longer than `maxContentBytes` (default 16 KB) is cut.
+A text value that is longer than `maxContentBytes` (default 16 KB of UTF-8) is cut. One entry is at most `maxEntryBytes` (default 64 KB of UTF-8 JSON): when a body has too many fields, Telescope keeps the first fields and writes how many it left out. Each isolate keeps at most `maxBufferBytes` (default 16 MB) of entries in memory. When the buffer is full, Telescope drops new entries until the next write, and writes one line about it to stderr.
+
+A JSON answer that the controller gives as a `String` is stored as JSON, so its hidden fields are hidden too. Another text answer is stored as it is, cut.
+
+WARNING: Telescope does not change these values: the values of SQL queries (the bindings), the messages and data of log lines (only hidden field names in the data are hidden), and the messages and stack traces of exceptions. Do not put secrets in them, or remove the watcher.
 
 The dashboard escapes every value that it shows. An email shows in a frame with `sandbox`, so its HTML can not run a script. The pages send a `Content-Security-Policy` that blocks all scripts.
 
@@ -105,10 +112,13 @@ Run the migration on that connection too.
 | `watchers` | `defaultWatchers()` | What Telescope records. |
 | `ignorePaths` | none | Requests to these paths are not recorded. |
 | `hiddenHeaders`, `hiddenFields` | see above | The values to hide. |
-| `maxContentBytes` | 16384 | The maximum length of a stored text. |
+| `hiddenKeyPrefixes` | `session:`, `rate_limit:`, `auth:throttle:` | Cache and Redis keys to hide. |
+| `maxContentBytes` | 16384 | The maximum UTF-8 bytes of one stored text. |
+| `maxEntryBytes` | 65536 | The maximum UTF-8 bytes of the JSON of one entry. |
+| `maxBufferBytes` | 16 MB | The maximum bytes of entries in memory in each isolate. |
 | `authorize`, `middleware` | none | Who can open the dashboard. |
 | `filter` | all entries, or only problems outside the local environments | Says if an entry is stored. |
-| `filterBatch` | none | Says if all entries of one request, job or task are stored. |
+| `filterBatch` | none | Says if all entries of one request, job or task are stored. It runs when the request, job or task ends. |
 | `tag` | none | Gives more tags for an entry. |
 | `flushInterval` | 1 second | How long entries wait in memory before Telescope writes them. |
 
@@ -143,26 +153,63 @@ TelescopeConfig(
 )
 ```
 
+With `filterBatch`, the entries of a request, a job or a task stay in memory until it ends. Then the filter gets all of them. When these entries fill `maxBufferBytes`, Telescope filters the oldest open batch early, with the entries that it has at that time. An entry that comes after the end of its batch (for example the `processed` entry of a job) does not go through `filterBatch`.
+
+## Your own entries
+
+Extend `TelescopeEntry` and give it to `Telescope.record`:
+
+```dart
+class PaymentEntry extends TelescopeEntry {
+  PaymentEntry(this.orderId, this.cents);
+
+  final int orderId;
+  final int cents;
+
+  @override
+  EntryType get type => EntryType.event;
+
+  @override
+  List<String> get tags => <String>['order:$orderId'];
+
+  @override
+  Map<String, Object?> toJson() =>
+      <String, Object?>{'summary': 'payment $orderId', 'cents': cents};
+}
+
+Telescope.record(PaymentEntry(order.id, 1200));
+```
+
+Telescope hides the hidden fields and cuts the long values of your entry, the same as for its own entries.
+
 ## Cleanup
 
 Each isolate removes old entries (`pruneHours`, `maxEntries`) every 5 minutes, after a write.
 
-The `dox` commands remove entries too. They use the database of `.env`, like the migrations:
+The `dox` commands remove entries too:
 
 ```bash
 dox telescope:prune --hours=48
 dox telescope:clear
 ```
 
+The commands do not start the app, so they do not know `TelescopeConfig.connection`. They use the first database that is set:
+
+1. `--url=<database url>`, for example `--url=postgres://user:pass@host:5432/telescope`.
+2. The env key `TELESCOPE_DATABASE_URL`. Set it when the tables are not on the default connection.
+3. The database of the migrations: `DATABASE_URL`, or `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE`.
+
 ## How it works
 
-- Each watcher listens to a hook of Dox or of a package: the global middleware, `SqlQueryBuilder().listen`, `ExceptionHandler.listen`, `Logger.listen`, `QueueEvent`, `JobMiddleware.global`, `Scheduler.around`, `CacheStore.listen`, `Gate.after`, `DoxHttpClient.requestListener`, `Mail.onSent`, `Notification.sentListener`, `Model.listenEvents`, `RedisConnection.commandListener` and `ViewEngine.renderListener`.
+- Each watcher listens to a hook of Dox or of a package: the global middleware, `SqlQueryBuilder().listen`, `ExceptionHandler.listen`, `Logger.listen`, `QueueEvent`, `JobMiddleware.global`, `Scheduler.around` and the failure hook of each task, `CacheStore.listen`, `Gate.after`, `DoxHttpClient.requestListener`, `Mail.onSent`, `Notification.sentListener`, `Model.listenEvents`, `RedisConnection.commandListener`, `ViewEngine.renderListener` and `Inertia.renderListener`.
+- The dashboard routes are in a router of the app container. Thus the global middleware of the app runs on them too. `authorize` runs after it.
 - The request middleware runs the request in a `Zone` with a new batch id. Thus two requests at the same time keep their own entries. A job and a task get a batch id of their own in the same way.
 - Entries wait in memory. A timer writes them in batches. A request never waits for a write. A failed write drops the entries and never stops the request.
-- Telescope does not record its own queries, and does not record the requests to the dashboard.
+- Telescope does not record its own queries. It does not record the requests to the dashboard and to `ignorePaths`, and it does not record what runs inside them (for example the queries of an auth middleware).
 - Each isolate records and writes by itself. A queue worker in another process writes to the same tables. The dashboard reads the tables. This works with `CoreFlags.isolateGroups` on and off.
 - In a queue worker or a scheduler process, Telescope records only inside a job or a task. The queries of an idle worker are not recorded.
-- When the app stops, Telescope writes the entries that wait in memory.
+- When the app stops, Telescope writes the entries that wait in memory. It writes them before `SqlQueryBuilder.close()` closes the database pools, also when the ORM provider shuts down first.
+- A request entry has the `isolate` that served it, and `isolate_group` is true when `CoreFlags.isolateGroups` is on.
 
 ## Dumps
 
@@ -175,6 +222,7 @@ The value shows on the Dumps page, in the batch of the request. When Telescope i
 ## What is not recorded
 
 - Commands of the `dox` CLI: they run in the CLI process, which does not start the app.
+- The output of a scheduled task. The scheduler collects the output of a process task only when the task has `onOutput()`. Telescope does not turn that on, because it changes how the task runs. The error of a failed task is recorded.
 - Events: Dox has no event bus.
 - Requests that match no route (404).
 - Errors with a 4xx status. Dox does not report them.

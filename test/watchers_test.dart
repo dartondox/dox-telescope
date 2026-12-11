@@ -90,10 +90,12 @@ class WatchRouter extends Router {
 
 void main() {
   late DoxTestClient client;
-  const String c = 'telescope';
+  String c = testConnection;
 
   setUpAll(() async {
     SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
+    // like a real server: entries outside a batch are kept too
+    Dox().isWebServer = true;
     await remakeTables(c);
     HttpServer echo = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     echo.listen((HttpRequest r) => r.response.close());
@@ -212,7 +214,9 @@ void main() {
     expect(await TelescopeStore(c).tagsOf(runs.last.uuid), contains('failed'));
   });
 
-  test('outside a request, job or task nothing is recorded', () async {
+  test('outside a request, job or task a worker records nothing', () async {
+    Dox().isWebServer = false;
+    addTearDown(() => Dox().isWebServer = true);
     await QueryBuilder.query('SELECT 1');
     Telescope.dump('loose');
     expect(await stored(c, EntryType.query), isEmpty);

@@ -50,6 +50,10 @@ List<String> get connections => <String>[
   if (env['MYSQL_PORT'] != null) 'mysql',
 ];
 
+/// The connection of the HTTP tests: `TELESCOPE_TEST_CONNECTION`
+/// (`telescope` is SQLite, or `postgres`, or `mysql`).
+String get testConnection => env['TELESCOPE_TEST_CONNECTION'] ?? 'telescope';
+
 /// Remake the Telescope tables on [connection].
 Future<void> remakeTables(String connection) async {
   Schema schema = Schema(SqlQueryBuilder().getDBDriver(connection));

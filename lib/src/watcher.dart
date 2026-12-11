@@ -1,7 +1,8 @@
 import 'entry.dart';
 
 /// Records one kind of entry. A watcher listens to a hook of Dox (or of
-/// another package) and calls `Telescope.record` with what it saw.
+/// another package) and calls `Telescope.record` with a
+/// `TelescopeEntry`.
 ///
 /// `Telescope.start` calls [start] of each watcher of
 /// `TelescopeConfig.watchers`, once in each isolate. A watcher that is
@@ -17,9 +18,7 @@ import 'entry.dart';
 ///   @override
 ///   void stop() => Ping.removeListener(onPing);
 ///
-///   void onPing(String name) {
-///     Telescope.record(type, <String, Object?>{'name': name});
-///   }
+///   void onPing(String name) => Telescope.record(PingEntry(name));
 /// }
 /// ```
 abstract class Watcher {

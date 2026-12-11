@@ -1,0 +1,152 @@
+import 'dart:convert';
+
+/// Makes the content of an entry safe to store. Not exported.
+///
+/// - JSON values only: other objects become their text.
+/// - the values of hidden field names are `********`, at any depth
+/// - a text is cut to [maxValueBytes]
+/// - the whole content is at most [maxEntryBytes] of UTF-8 JSON: when
+///   the budget is used up, the rest of a map or a list is left out and
+///   a `...` key or item says how many
+class Shaper {
+  Shaper({
+    required this.hiddenFields,
+    required this.maxValueBytes,
+    required this.maxEntryBytes,
+  }) : _left = maxEntryBytes;
+
+  /// field names in lower case
+  final Set<String> hiddenFields;
+  final int maxValueBytes;
+  final int maxEntryBytes;
+
+  int _left;
+
+  /// the UTF-8 bytes of the JSON of the last [shape], about
+  int get used => maxEntryBytes - _left;
+
+  static const String hidden = '********';
+
+  /// the safe copy of [content]. Its JSON is never longer than
+  /// [maxEntryBytes].
+  Map<String, Object?> shape(Map<String, Object?> content) {
+    _left = maxEntryBytes;
+    Map<String, Object?> out = _map(content, 0);
+    // the estimate is close; check the real size once
+    String json = const JsonEncoder().convert(out);
+    int size = utf8Length(json);
+    if (size <= maxEntryBytes) {
+      _left = maxEntryBytes - size;
+      return out;
+    }
+    _left = 0;
+    return <String, Object?>{
+      'truncated': true,
+      'preview': cutBytes(json, maxEntryBytes - 64),
+    };
+  }
+
+  /// [value] alone, with the same rules (for a part of an entry)
+  Object? value(Object? value) => _value(value, 0);
+
+  Object? _value(Object? value, int depth) {
+    if (value == null || value is bool || value is num) {
+      _left -= 6;
+      if (value is double && !value.isFinite) return '$value';
+      return value;
+    }
+    if (value is String) return _text(value);
+    if (depth > 12) return _text('[too deep]');
+    if (value is Map) return _map(value, depth);
+    if (value is Iterable) return _list(value, depth);
+    if (value is DateTime) return _text(value.toIso8601String());
+    return _text('$value');
+  }
+
+  String _text(String text) {
+    int room = _left < maxValueBytes ? _left : maxValueBytes;
+    String out = cutBytes(text, room < 0 ? 0 : room);
+    _left -= utf8Length(out) + 3;
+    return out;
+  }
+
+  Map<String, Object?> _map(Map<Object?, Object?> map, int depth) {
+    Map<String, Object?> out = <String, Object?>{};
+    _left -= 2;
+    int seen = 0;
+    for (MapEntry<Object?, Object?> e in map.entries) {
+      if (_left <= 0) {
+        out['...'] = '${map.length - seen} more fields';
+        break;
+      }
+      seen++;
+      String key = '${e.key}';
+      _left -= utf8Length(key) + 4;
+      out[key] = hiddenFields.contains(key.toLowerCase())
+          ? hidden
+          : _value(e.value, depth + 1);
+    }
+    return out;
+  }
+
+  List<Object?> _list(Iterable<Object?> list, int depth) {
+    List<Object?> out = <Object?>[];
+    _left -= 2;
+    int seen = 0;
+    for (Object? v in list) {
+      if (_left <= 0) {
+        out.add('... ${list.length - seen} more items');
+        break;
+      }
+      seen++;
+      out.add(_value(v, depth + 1));
+    }
+    return out;
+  }
+
+  /// the bytes of [text] in UTF-8, with no copy
+  static int utf8Length(String text) {
+    int n = 0;
+    for (int i = 0; i < text.length; i++) {
+      int c = text.codeUnitAt(i);
+      if (c < 0x80) {
+        n += 1;
+      } else if (c < 0x800) {
+        n += 2;
+      } else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < text.length) {
+        n += 4;
+        i++;
+      } else {
+        n += 3;
+      }
+    }
+    return n;
+  }
+
+  /// [text] cut to at most [max] UTF-8 bytes, with a note of how much
+  /// was cut. Never cuts a surrogate pair in two.
+  static String cutBytes(String text, int max) {
+    if (text.length * 3 <= max) return text;
+    int total = utf8Length(text);
+    if (total <= max) return text;
+    String note = '... (${total - max} more bytes)';
+    int room = max - note.length;
+    if (room <= 0) return note;
+    int n = 0;
+    int end = 0;
+    while (end < text.length) {
+      int c = text.codeUnitAt(end);
+      int size = c < 0x80
+          ? 1
+          : c < 0x800
+          ? 2
+          : (c >= 0xD800 && c <= 0xDBFF)
+          ? 4
+          : 3;
+      if (n + size > room) break;
+      n += size;
+      end += size == 4 ? 2 : 1;
+    }
+    return '${text.substring(0, end)}... (${total - n} more bytes)';
+  }
+}

@@ -70,7 +70,8 @@ class JobWatcher extends Watcher {
     );
   }
 
-  /// record one state of a job. A failed job is also an exception.
+  /// record one state of a job. A failed job is also an exception. It
+  /// never throws.
   static void record({
     required String status,
     DoxJob? job,
@@ -82,13 +83,47 @@ class JobWatcher extends Watcher {
     Object? error,
     StackTrace? stack,
   }) {
+    try {
+      _record(
+        status: status,
+        job: job,
+        name: name,
+        id: id,
+        queue: queue,
+        attempts: attempts,
+        delay: delay,
+        error: error,
+        stack: stack,
+      );
+    } catch (_) {
+      // a record never fails the job
+    }
+  }
+
+  static void _record({
+    required String status,
+    DoxJob? job,
+    String? name,
+    String? id,
+    String? queue,
+    int attempts = 0,
+    Duration? delay,
+    Object? error,
+    StackTrace? stack,
+  }) {
     if (!Telescope.watches(EntryType.job) || Telescope.isOwnWork) return;
-    String? batch = job == null ? null : _JobBatch.batchOf[job];
+    bool pending = status == 'pending';
+    // a job that failed before it ran (it can not be read, no try left)
+    // has no batch yet: it gets one, so a worker process keeps it
+    String? batch = pending
+        ? null
+        : (job == null ? null : _JobBatch.batchOf[job]) ??
+              IncomingEntry.newId();
     Stopwatch? watch = job == null ? null : _JobBatch.watchOf[job];
     if (status == 'failed' && error != null && stack != null) {
       ExceptionWatcher.record(error, stack, batchId: batch);
     }
-    Telescope.record(
+    recordContent(
       EntryType.job,
       <String, Object?>{
         'name': name ?? '${job?.runtimeType}',
@@ -106,8 +141,12 @@ class JobWatcher extends Watcher {
         'error': error == null ? null : Telescope.cut('$error'),
       },
       tags: <String>[status, if (job != null) '${job.runtimeType}'],
-      batchId: status == 'pending' ? null : batch,
+      batchId: batch,
     );
+    // the run of the job ended: its entries may be written
+    if (batch != null && !pending && status != 'running') {
+      Telescope.endBatch(batch);
+    }
   }
 
   static String? _connection() {
@@ -121,9 +160,7 @@ class JobWatcher extends Watcher {
   /// the constructor values of [job], from its codec
   static Object? _data(DoxJob job) {
     try {
-      return Telescope.safe(
-        Queue.config.jobs.byType(job.runtimeType)?.encode(job),
-      );
+      return Queue.config.jobs.byType(job.runtimeType)?.encode(job);
     } catch (_) {
       return null;
     }
@@ -140,6 +177,8 @@ class _JobBatch extends JobMiddleware {
   /// set for a job that a worker runs: its queue events tell the end
   static final Expando<bool> inWorker = Expando<bool>('telescope worker');
 
+  /// It never throws its own error: a global middleware that throws
+  /// would fail the job.
   @override
   Future<void> handle(DoxJob job, JobNext next) async {
     if (!Telescope.isOn) return next();
@@ -201,7 +240,7 @@ class BatchWatcher extends Watcher {
       QueueEventType.batchFailed => 'failed',
       _ => 'cancelled',
     };
-    Telescope.record(
+    recordContent(
       EntryType.batch,
       <String, Object?>{
         'summary': '${batch.name.isEmpty ? batch.id : batch.name} $status',
@@ -214,6 +253,8 @@ class BatchWatcher extends Watcher {
         'error': e.error == null ? null : Telescope.cut('${e.error}'),
       },
       tags: <String>[status, if (status == 'failed') 'failed'],
+      // the counting process may be a worker, outside any job
+      batchId: Telescope.currentBatchId ?? IncomingEntry.newId(),
     );
   }
 }

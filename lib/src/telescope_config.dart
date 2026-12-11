@@ -38,7 +38,10 @@ class TelescopeConfig {
     this.ignorePaths = const <String>[],
     this.hiddenHeaders = defaultHiddenHeaders,
     this.hiddenFields = defaultHiddenFields,
+    this.hiddenKeyPrefixes = defaultHiddenKeyPrefixes,
     this.maxContentBytes = 16 * 1024,
+    this.maxEntryBytes = 64 * 1024,
+    this.maxBufferBytes = 16 * 1024 * 1024,
     this.authorize,
     this.middleware = const <Object>[],
     EntryFilter? filter,
@@ -68,11 +71,10 @@ class TelescopeConfig {
   /// all of them.
   final int maxEntries;
 
-  /// What Telescope records. Leave a watcher out to turn it off. The
-  /// bridge packages add their own, eg. `JobWatcher()` of
-  /// dox_telescope_queue:
+  /// What Telescope records. Leave a watcher out to turn it off. Give
+  /// options to a watcher with its constructor:
   /// ```
-  /// watchers: <Watcher>[...defaultWatchers(), JobWatcher()],
+  /// watchers: <Watcher>[RequestWatcher(), QueryWatcher(slowMs: 50)],
   /// ```
   final List<Watcher> watchers;
 
@@ -87,8 +89,22 @@ class TelescopeConfig {
   /// `********`, at any depth. Any case.
   final List<String> hiddenFields;
 
-  /// A body, a response or a value longer than this many bytes is cut.
+  /// Cache and Redis keys that have one of these parts (eg. the
+  /// sessions of the `cache` session driver) are stored as the part and
+  /// `********`, and their values are never stored.
+  final List<String> hiddenKeyPrefixes;
+
+  /// One text value (a body, a response, SQL) longer than this many
+  /// UTF-8 bytes is cut.
   final int maxContentBytes;
+
+  /// The JSON of one entry is at most this many UTF-8 bytes. The fields
+  /// past it are left out.
+  final int maxEntryBytes;
+
+  /// At most this many bytes of entries wait in memory in each isolate.
+  /// Newer entries are dropped until the next write.
+  final int maxBufferBytes;
 
   /// Says who may open the dashboard. Without it the dashboard opens
   /// only when `APP_ENV` is `development`, `local`, `test` or `testing`.
@@ -103,8 +119,11 @@ class TelescopeConfig {
   /// An entry with a monitored tag is always stored.
   final EntryFilter? filter;
 
-  /// Says if all the entries of one request, job or command are stored.
-  /// It runs after [filter], on the entries that are left.
+  /// Says if all the entries of one request, job or task are stored. It
+  /// runs after [filter], on the entries that are left, when the request,
+  /// job or task ends. Until then its entries wait in memory. When they
+  /// fill [maxBufferBytes], the oldest batch is filtered early, on the
+  /// entries it has so far.
   final BatchFilter? filterBatch;
 
   /// more tags for an entry
@@ -132,6 +151,14 @@ class TelescopeConfig {
     'x-csrf-token',
     'x-xsrf-token',
     'x-api-key',
+  ];
+
+  /// the sessions of the `cache` session driver, the counters of
+  /// `RateLimit` and the login throttle of dox_auth
+  static const List<String> defaultHiddenKeyPrefixes = <String>[
+    'session:',
+    'rate_limit:',
+    'auth:throttle:',
   ];
 
   static const List<String> defaultHiddenFields = <String>[

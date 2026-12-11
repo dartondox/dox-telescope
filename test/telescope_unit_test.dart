@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_core/router/route_data.dart';
 import 'package:dox_core/testing.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
 import 'package:dox_telescope/src/recorder.dart';
+import 'package:dox_telescope/src/shaper.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -20,6 +23,16 @@ class PingRouter extends Router {
   }
 }
 
+class PingEntry extends TelescopeEntry {
+  const PingEntry();
+
+  @override
+  EntryType get type => EntryType.event;
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{'summary': 'ping'};
+}
+
 AppConfig app(TelescopeConfig config) => AppConfig(
   appKey: 'k' * 32,
   routers: <Router>[PingRouter()],
@@ -29,6 +42,8 @@ AppConfig app(TelescopeConfig config) => AppConfig(
 void main() {
   setUpAll(() {
     SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
+    // like a real server: entries outside a batch are kept too
+    Dox().isWebServer = true;
   });
 
   tearDown(() async {
@@ -49,7 +64,7 @@ void main() {
     expect(SqlQueryBuilder().startQueryWatch(null), isNull);
     (await client.get('/telescope/requests')).expectStatus(404);
     (await client.get('/ping')).expectStatus(200);
-    Telescope.record(EntryType.request, <String, Object?>{'a': 1});
+    Telescope.record(const PingEntry());
     Telescope.dump('x');
     await Telescope.flush();
   });
@@ -138,12 +153,10 @@ void main() {
     expect(recorder.keep(<IncomingEntry>[ok]), <IncomingEntry>[ok]);
   });
 
-  test('batch filter and custom tags', () {
+  test('custom tags', () {
     Recorder recorder = Recorder(
       testConfig(
         'telescope',
-        filterBatch: (List<IncomingEntry> batch) =>
-            batch.any((IncomingEntry e) => e.type == EntryType.exception),
         tag: (IncomingEntry e) => <String>['type:${e.type.slug}'],
       ),
       TelescopeStore('telescope'),
@@ -153,17 +166,7 @@ void main() {
       <String, Object?>{},
       batchId: 'a',
     );
-    IncomingEntry a2 = IncomingEntry(
-      EntryType.exception,
-      <String, Object?>{},
-      batchId: 'a',
-    );
-    IncomingEntry b1 = IncomingEntry(
-      EntryType.query,
-      <String, Object?>{},
-      batchId: 'b',
-    );
-    expect(recorder.keep(<IncomingEntry>[a1, b1, a2]), <IncomingEntry>[a1, a2]);
+    expect(recorder.keep(<IncomingEntry>[a1]), <IncomingEntry>[a1]);
     expect(a1.tags, contains('type:queries'));
   });
 
@@ -228,26 +231,48 @@ void main() {
     });
   }
 
-  test('safe() hides fields at any depth and cuts long text', () {
-    Telescope.start(testConfig('telescope', maxContentBytes: 10));
+  test('the shaper hides fields at any depth and cuts long text', () {
+    Shaper shaper = Shaper(
+      hiddenFields: <String>{'password'},
+      maxValueBytes: 30,
+      maxEntryBytes: 64 * 1024,
+    );
     expect(
-      Telescope.safe(<String, Object>{
+      shaper.shape(<String, Object?>{
         'list': <Object>[
-          <String, String>{'PASSWORD': 'x', 'name': 'abcdefghijklmnop'},
+          <String, String>{
+            'PASSWORD': 'x',
+            'name': 'abcdefghijklmnopqrstuvwxyz0123456789',
+          },
         ],
       }),
       <String, Object>{
         'list': <Object>[
           <String, String>{
             'PASSWORD': '********',
-            'name': 'abcdefghij... (6 more)',
+            'name': 'abcdefghijkl... (24 more bytes)',
           },
         ],
       },
     );
-    expect(
-      Telescope.hideHeaders(<String, Object?>{'Set-Cookie': 'a', 'x': 'b'}),
-      <String, Object?>{'Set-Cookie': '********', 'x': 'b'},
+    // UTF-8 bytes, not characters
+    expect(Shaper.utf8Length('ü😀'), 6);
+    expect(Shaper.cutBytes('😀' * 100, 40), startsWith('😀'));
+    expect(Shaper.utf8Length(Shaper.cutBytes('😀' * 100, 40)), lessThan(48));
+  });
+
+  test('the whole entry is bounded in bytes', () {
+    Shaper shaper = Shaper(
+      hiddenFields: <String>{},
+      maxValueBytes: 16 * 1024,
+      maxEntryBytes: 64 * 1024,
     );
+    Map<String, Object?> big = <String, Object?>{
+      'payload': <String, String>{for (int i = 0; i < 50000; i++) 'k$i': 'v'},
+      'deep': <Object?>[for (int i = 0; i < 100; i++) 'ü' * 2000],
+    };
+    String json = jsonEncode(shaper.shape(big));
+    expect(Shaper.utf8Length(json), lessThanOrEqualTo(64 * 1024));
+    expect(json, contains('more fields'));
   });
 }

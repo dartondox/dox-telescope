@@ -39,6 +39,45 @@ enum EntryType {
   }
 }
 
+/// An entry of a watcher of the app (or of a package), for
+/// `Telescope.record`. Extend it with typed fields:
+/// ```
+/// class PaymentEntry extends TelescopeEntry {
+///   PaymentEntry(this.orderId, this.cents);
+///
+///   final int orderId;
+///   final int cents;
+///
+///   @override
+///   EntryType get type => EntryType.event;
+///
+///   @override
+///   List<String> get tags => <String>['order:$orderId'];
+///
+///   @override
+///   Map<String, Object?> toJson() =>
+///       <String, Object?>{'summary': 'payment $orderId', 'cents': cents};
+/// }
+///
+/// Telescope.record(PaymentEntry(order.id, 1200));
+/// ```
+/// A `summary` field is the text of the row on the list page.
+abstract class TelescopeEntry {
+  const TelescopeEntry();
+
+  /// the list page of the entry
+  EntryType get type;
+
+  /// the data that is stored, as JSON
+  Map<String, Object?> toJson();
+
+  /// search words, like `order:12`
+  List<String> get tags => const <String>[];
+
+  /// entries with the same hash are counted as one problem
+  String? get familyHash => null;
+}
+
 /// One recorded thing, before it is stored. A watcher makes it and gives
 /// it to `Telescope.record`.
 class IncomingEntry {
@@ -74,6 +113,9 @@ class IncomingEntry {
 
   final String uuid;
   final DateTime createdAt;
+
+  /// about the bytes of its JSON
+  int size = 0;
 
   /// true for an entry that is kept also when the filter of production
   /// keeps only problems: an exception, a failed job, a slow query or a
