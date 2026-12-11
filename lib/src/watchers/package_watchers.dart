@@ -1,9 +1,16 @@
 import 'package:dox_auth/dox_auth.dart' show Gate, GateResponse;
 import 'package:dox_cache/dox_cache.dart';
 import 'package:dox_http_client/dox_http_client.dart';
-import 'package:dox_inertia/dox_inertia.dart' show Inertia;
+import 'package:dox_inertia/dox_inertia.dart'
+    show Inertia, InertiaRenderListener;
 import 'package:dox_mailer/dox_mailer.dart'
-    show Address, Mail, Notification, NotificationChannel, SentMessage;
+    show
+        Address,
+        Mail,
+        Notification,
+        NotificationChannel,
+        NotificationListener,
+        SentMessage;
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_scheduler/dox_scheduler.dart';
 import 'package:dox_view/dox_view.dart';
@@ -23,15 +30,17 @@ class GateWatcher extends Watcher {
   @override
   EntryType get type => EntryType.gate;
 
-  static bool _hooked = false;
+  static int _generation = 0;
 
+  /// Gate has no way to remove a hook, and `Gate.flush()` drops all. So
+  /// each start adds a hook of a new generation; the ones of an older
+  /// start do nothing. No check is recorded twice.
   @override
   void start() {
-    // ponytail: Gate has no way to remove a hook; it stays and checks
-    // Telescope.watches. `Gate.flush()` (tests) removes it.
-    if (_hooked) return;
-    _hooked = true;
-    Gate.after<Object?>(onCheck);
+    int mine = ++_generation;
+    Gate.after<Object?>((Object? user, String ability, GateResponse res) {
+      if (mine == _generation) onCheck(user, ability, res);
+    });
   }
 
   @override
@@ -110,14 +119,27 @@ class NotificationWatcher extends Watcher {
   @override
   EntryType get type => EntryType.notification;
 
+  NotificationListener? _previous;
+  NotificationListener? _installed;
+
+  /// the listener that was there is kept and still called
   @override
-  void start() => Notification.sentListener = onSent;
+  void start() {
+    if (_installed != null && Notification.sentListener == _installed) return;
+    NotificationListener? previous = _previous = Notification.sentListener;
+    Notification.sentListener = _installed =
+        (Object who, Notification n, NotificationChannel c, Object? error) {
+          previous?.call(who, n, c, error);
+          onSent(who, n, c, error);
+        };
+  }
 
   @override
   void stop() {
-    if (Notification.sentListener == onSent) {
-      Notification.sentListener = null;
+    if (Notification.sentListener == _installed) {
+      Notification.sentListener = _previous;
     }
+    _installed = null;
   }
 
   static void onSent(
@@ -151,12 +173,24 @@ class ScheduleWatcher extends Watcher {
   @override
   EntryType get type => EntryType.schedule;
 
+  TaskAround? _previous;
+  TaskAround? _installed;
+
+  /// an `around` that was there runs inside the one of Telescope
   @override
-  void start() => Scheduler.around = around;
+  void start() {
+    if (_installed != null && Scheduler.around == _installed) return;
+    TaskAround? previous = _previous = Scheduler.around;
+    Scheduler.around = _installed = previous == null
+        ? around
+        : (ScheduledTask task, TaskRun run) =>
+              around(task, () => previous(task, run));
+  }
 
   @override
   void stop() {
-    if (Scheduler.around == around) Scheduler.around = null;
+    if (Scheduler.around == _installed) Scheduler.around = _previous;
+    _installed = null;
   }
 
   /// the error of each failed run, by batch
@@ -269,7 +303,11 @@ class ModelWatcher extends Watcher {
         // changed columns
         'changes': switch (event) {
           ModelEvent.created => model.toJson(),
-          ModelEvent.updated => model.getChanges(),
+          // the hidden columns of the model (eg. a remember token) stay out
+          ModelEvent.updated => <String, Object?>{
+            for (MapEntry<String, dynamic> e in model.getChanges().entries)
+              if (!model.hidden.contains(e.key)) e.key: e.value,
+          },
           _ => null,
         },
       },
@@ -284,14 +322,30 @@ class RedisWatcher extends Watcher {
   @override
   EntryType get type => EntryType.redis;
 
+  RedisCommandListener? _previous;
+  RedisCommandListener? _installed;
+
+  /// the listener that was there is kept and still called
   @override
-  void start() => RedisConnection.commandListener = onCommand;
+  void start() {
+    if (_installed != null && RedisConnection.commandListener == _installed) {
+      return;
+    }
+    RedisCommandListener? previous = _previous =
+        RedisConnection.commandListener;
+    RedisConnection.commandListener = _installed =
+        (List<Object> command, Duration elapsed) {
+          previous?.call(command, elapsed);
+          onCommand(command, elapsed);
+        };
+  }
 
   @override
   void stop() {
-    if (RedisConnection.commandListener == onCommand) {
-      RedisConnection.commandListener = null;
+    if (RedisConnection.commandListener == _installed) {
+      RedisConnection.commandListener = _previous;
     }
+    _installed = null;
   }
 
   static void onCommand(List<Object> command, Duration elapsed) {
@@ -346,14 +400,36 @@ class HttpClientWatcher extends Watcher {
   @override
   EntryType get type => EntryType.httpClient;
 
+  DoxHttpRequestListener? _previous;
+  DoxHttpRequestListener? _installed;
+
+  /// the listener that was there is kept and still called
   @override
-  void start() => DoxHttpClient.requestListener = onRequest;
+  void start() {
+    if (_installed != null && DoxHttpClient.requestListener == _installed) {
+      return;
+    }
+    DoxHttpRequestListener? previous = _previous =
+        DoxHttpClient.requestListener;
+    DoxHttpClient.requestListener = _installed =
+        (
+          String method,
+          Uri url,
+          Map<String, String> headers,
+          DoxHttpClientResponseHead? response,
+          Duration time,
+        ) {
+          previous?.call(method, url, headers, response, time);
+          onRequest(method, url, headers, response, time);
+        };
+  }
 
   @override
   void stop() {
-    if (DoxHttpClient.requestListener == onRequest) {
-      DoxHttpClient.requestListener = null;
+    if (DoxHttpClient.requestListener == _installed) {
+      DoxHttpClient.requestListener = _previous;
     }
+    _installed = null;
   }
 
   static void onRequest(
@@ -398,14 +474,27 @@ class ViewWatcher extends Watcher {
   @override
   EntryType get type => EntryType.view;
 
+  ViewRenderListener? _previous;
+  ViewRenderListener? _installed;
+
+  /// the listener that was there is kept and still called
   @override
-  void start() => ViewEngine.renderListener = onRender;
+  void start() {
+    if (_installed != null && ViewEngine.renderListener == _installed) return;
+    ViewRenderListener? previous = _previous = ViewEngine.renderListener;
+    ViewEngine.renderListener = _installed =
+        (String name, Map<String, Object?> data) {
+          previous?.call(name, data);
+          onRender(name, data);
+        };
+  }
 
   @override
   void stop() {
-    if (ViewEngine.renderListener == onRender) {
-      ViewEngine.renderListener = null;
+    if (ViewEngine.renderListener == _installed) {
+      ViewEngine.renderListener = _previous;
     }
+    _installed = null;
   }
 
   static void onRender(String name, Map<String, Object?> data) {
@@ -423,12 +512,27 @@ class InertiaWatcher extends Watcher {
   @override
   EntryType get type => EntryType.view;
 
+  InertiaRenderListener? _previous;
+  InertiaRenderListener? _installed;
+
+  /// the listener that was there is kept and still called
   @override
-  void start() => Inertia.renderListener = onRender;
+  void start() {
+    if (_installed != null && Inertia.renderListener == _installed) return;
+    InertiaRenderListener? previous = _previous = Inertia.renderListener;
+    Inertia.renderListener = _installed =
+        (String component, List<String> props) {
+          previous?.call(component, props);
+          onRender(component, props);
+        };
+  }
 
   @override
   void stop() {
-    if (Inertia.renderListener == onRender) Inertia.renderListener = null;
+    if (Inertia.renderListener == _installed) {
+      Inertia.renderListener = _previous;
+    }
+    _installed = null;
   }
 
   static void onRender(String component, List<String> props) {

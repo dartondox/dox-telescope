@@ -97,7 +97,7 @@ class IncomingEntry {
 
   /// The data of the entry. It is stored as JSON: use only strings,
   /// numbers, bools, null, and lists and maps of them.
-  final Map<String, Object?> content;
+  Map<String, Object?> content;
 
   /// Search words, like `status:500` or `slow`. Telescope adds the tags
   /// of `TelescopeConfig.tag` to it.
@@ -114,8 +114,17 @@ class IncomingEntry {
   final String uuid;
   final DateTime createdAt;
 
-  /// about the bytes of its JSON
+  /// the bytes of its stored JSON
   int size = 0;
+
+  /// the stored JSON of [content], made once when it is recorded
+  String? json;
+
+  /// set when the tags of `TelescopeConfig.tag` are added
+  bool tagged = false;
+
+  /// set when the entry filter kept it already
+  bool filtered = false;
 
   /// true for an entry that is kept also when the filter of production
   /// keeps only problems: an exception, a failed job, a slow query or a

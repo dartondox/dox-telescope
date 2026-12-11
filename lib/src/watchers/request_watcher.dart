@@ -129,18 +129,19 @@ class RequestWatcher extends Watcher {
     return Telescope.cut('$content');
   }
 
+  /// A JSON text as JSON, so its hidden fields are hidden. A JSON text
+  /// longer than `maxEntryBytes` is not parsed (that would cost the
+  /// request) and not stored either: it could hold a secret.
   static Object? _jsonOrText(String text) {
     String t = text.trimLeft();
-    // a huge text is cut, not parsed: the parse would cost the request
+    if (!t.startsWith('{') && !t.startsWith('[')) return text;
     int max = Telescope.config?.maxEntryBytes ?? 64 * 1024;
-    if (text.length <= max * 4 && (t.startsWith('{') || t.startsWith('['))) {
-      try {
-        return const JsonDecoder().convert(text);
-      } catch (_) {
-        // not JSON: the text, cut
-      }
+    if (text.length > max) return '[json, ${text.length} characters]';
+    try {
+      return const JsonDecoder().convert(text);
+    } catch (_) {
+      return '[not json, ${text.length} characters]';
     }
-    return text;
   }
 }
 
@@ -162,19 +163,26 @@ class TelescopeMiddleware implements IDoxNextMiddleware {
     RequestWatcher? watcher = _watcher();
     String batch = IncomingEntry.newId();
     Stopwatch watch = Stopwatch()..start();
+    DoxResponse res;
     try {
-      DoxResponse res = await Telescope.runInBatch(next, batchId: batch);
-      if (watcher != null) {
-        try {
-          watcher.record(req, res, watch.elapsed, batch);
-        } catch (_) {
-          // a record never breaks the request
-        }
-      }
-      return res;
-    } finally {
+      res = await Telescope.runInBatch(next, batchId: batch);
+    } catch (_) {
       Telescope.endBatch(batch);
+      rethrow;
     }
+    Duration time = watch.elapsed;
+    // after the answer is on its way: the record (input, answer, the
+    // parse of a JSON text) never delays it
+    Zone.root.createTimer(Duration.zero, () {
+      try {
+        watcher?.record(req, res, time, batch);
+      } catch (_) {
+        // a record never breaks the request
+      } finally {
+        Telescope.endBatch(batch);
+      }
+    });
+    return res;
   }
 
   static RequestWatcher? _watcher() {

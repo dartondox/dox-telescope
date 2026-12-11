@@ -231,17 +231,21 @@ void main() {
     expect(await stored(c, EntryType.gate), hasLength(1));
   });
 
-  test('the buffer is bounded in bytes', () {
+  test('the buffer is bounded in bytes: a full buffer is written first', () {
     Recorder recorder = Recorder(
       TelescopeConfig(maxBufferBytes: 1000),
       TelescopeStore(c),
     );
+    IncomingEntry entry(int size) =>
+        IncomingEntry(EntryType.log, <String, Object?>{})..size = size;
     for (int i = 0; i < 5; i++) {
-      recorder.add(
-        IncomingEntry(EntryType.log, <String, Object?>{})..size = 300,
-      );
+      recorder.add(entry(300));
     }
-    expect(recorder.dropped, 2);
+    // the 4th entry started a write of the first 3, so it fit
+    expect(recorder.dropped, 0);
+    // one that can never fit is dropped
+    recorder.add(entry(2000));
+    expect(recorder.dropped, 1);
     recorder.cancel();
   });
 }

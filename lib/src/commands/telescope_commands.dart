@@ -88,8 +88,13 @@ abstract class TelescopeDbCommand extends Command {
     try {
       db = given ?? _config(url).createDriver();
     } on ArgumentError catch (error) {
-      print(error.message);
-      exitCode = 1;
+      _fail('${error.message}');
+      return;
+    } on FormatException catch (error) {
+      _fail('The database url is not valid: ${error.message}');
+      return;
+    } on UnsupportedError catch (error) {
+      _fail('${error.message}');
       return;
     }
     // the store runs on the default connection: [db] for this command
@@ -105,6 +110,11 @@ abstract class TelescopeDbCommand extends Command {
       if (before != null) sql.dbDriver = before;
       if (given == null) await db.close();
     }
+  }
+
+  void _fail(String message) {
+    print(message);
+    exitCode = 1;
   }
 
   static DBDriver? _defaultOf(SqlQueryBuilder sql) {
@@ -128,10 +138,14 @@ abstract class TelescopeDbCommand extends Command {
     // which is not exported
     String main = get('DATABASE_URL', '');
     if (main.isNotEmpty) return ConnectionConfig.fromUrl(main);
-    Driver driver = switch (get('DB_CONNECTION', 'sqlite')) {
+    String name = get('DB_CONNECTION', 'sqlite');
+    Driver driver = switch (name) {
       'mysql' => Driver.mysql,
       'postgres' => Driver.postgres,
-      _ => Driver.sqlite,
+      'sqlite' => Driver.sqlite,
+      _ => throw ArgumentError(
+        'DB_CONNECTION is "$name": use sqlite, postgres or mysql.',
+      ),
     };
     bool mysql = driver == Driver.mysql;
     return ConnectionConfig(

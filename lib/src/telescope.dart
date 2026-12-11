@@ -37,7 +37,8 @@ class Telescope {
 
   /// Start the watchers of [config] in this isolate. Nothing happens when
   /// `config.enabled` is false.
-  static void start(TelescopeConfig config) {
+  /// [store] is for tests: it replaces the store of the recorder.
+  static void start(TelescopeConfig config, {TelescopeStore? store}) {
     stopWatchers();
     if (!config.enabled) {
       _config = null;
@@ -50,11 +51,11 @@ class Telescope {
     _hiddenHeaders = <String>[
       for (String h in config.hiddenHeaders) h.toLowerCase(),
     ];
-    _recorder = Recorder(config, TelescopeStore(config.connection));
+    _recorder = Recorder(config, store ?? TelescopeStore(config.connection));
     _types = <EntryType>{for (Watcher w in config.watchers) w.type};
     // the ORM provider may close the pools before this provider shuts
     // down: write what is left first
-    SqlQueryBuilder.beforeClose(flush);
+    SqlQueryBuilder.beforeClose(_flushForClose);
     for (Watcher watcher in config.watchers) {
       watcher.start();
     }
@@ -69,11 +70,15 @@ class Telescope {
   }
 
   /// Stop the watchers and write what is left.
+  /// how long [stop] waits for the last write
+  static const Duration stopTimeout = Duration(seconds: 5);
+
   static Future<void> stop() async {
     Recorder? recorder = _recorder;
     stopWatchers();
     _config = null;
-    await recorder?.flush();
+    // a hung database must not block the shutdown of the app
+    await recorder?.flush().timeout(stopTimeout, onTimeout: () {});
   }
 
   static void stopWatchers() {
@@ -141,6 +146,9 @@ class Telescope {
     return runZoned(body, zoneValues: <Object, Object>{_ownKey: true});
   }
 
+  static Future<void> _flushForClose() async =>
+      _recorder?.flush().timeout(stopTimeout, onTimeout: () {});
+
   /// Write the entries in memory now.
   static Future<void> flush() async => _recorder?.flush();
 
@@ -174,22 +182,37 @@ void recordContent(
   // like the web server only inside a request: its polling queries and
   // its idle Redis calls are not entries.
   if (batch == null && !Dox().isWebServer) return;
-  Shaper shaper = Shaper(
-    hiddenFields: Telescope._hiddenFields,
-    maxValueBytes: config.maxContentBytes,
-    maxEntryBytes: config.maxEntryBytes,
-  );
-  Map<String, Object?> safe = shaper.shape(content);
-  recorder.add(
-    IncomingEntry(
+  // never throws: a record must not break the request, job or task
+  try {
+    IncomingEntry entry = IncomingEntry(
       type,
-      safe,
+      content,
       tags: <String>[...?tags],
       familyHash: familyHash,
       batchId: batch ?? IncomingEntry.newId(),
-    )..size = shaper.used,
-  );
+    );
+    if (config.filterBatch == null) {
+      // the filter first: an entry it drops is never shaped or encoded
+      recorder.tag(entry);
+      if (!recorder.wanted(entry)) return;
+      entry.filtered = true;
+    }
+    Shaper shaper = Shaper(
+      hiddenFields: Telescope._hiddenFields,
+      maxValueBytes: config.maxContentBytes,
+      maxEntryBytes: config.maxEntryBytes,
+    );
+    entry.content = shaper.shape(content);
+    entry.json = shaper.json;
+    entry.size = shaper.used;
+    recorder.add(entry);
+  } catch (_) {
+    // dropped
+  }
 }
+
+/// the recorder of this isolate, for the dashboard. Not exported.
+Recorder? currentRecorder() => Telescope._recorder;
 
 /// [headers] with the values of `hiddenHeaders` hidden. Not exported.
 Map<String, Object?> hideHeaders(Map<String, Object?> headers) {
@@ -201,29 +224,40 @@ Map<String, Object?> hideHeaders(Map<String, Object?> headers) {
 }
 
 /// [uri] as text, with the values of hidden fields in its query hidden,
-/// and no user info. Not exported.
+/// and no user info. A key like `user[password]` or `password[]` is
+/// hidden when one of its parts is a hidden field. Not exported.
 String maskUri(Uri uri) {
   Uri out = uri.userInfo.isEmpty ? uri : uri.replace(userInfo: '');
   if (!out.hasQuery) return '$out';
-  Set<String> names = Telescope._hiddenFields;
   bool any = false;
-  for (String key in out.queryParametersAll.keys) {
-    if (names.contains(key.toLowerCase())) any = true;
-  }
-  if (!any) return '$out';
-  // by hand: `replace(queryParameters:)` would encode `********`
   String query = out.query
       .split('&')
       .map((String part) {
         int eq = part.indexOf('=');
-        String key = Uri.decodeQueryComponent(
-          eq < 0 ? part : part.substring(0, eq),
-        );
-        if (!names.contains(key.toLowerCase())) return part;
-        return '${eq < 0 ? part : part.substring(0, eq)}=${Telescope.hidden}';
+        String raw = eq < 0 ? part : part.substring(0, eq);
+        if (!_hiddenQueryKey(raw)) return part;
+        any = true;
+        return '$raw=${Telescope.hidden}';
       })
       .join('&');
-  return '${out.replace(query: query)}';
+  return any ? '${out.replace(query: query)}' : '$out';
+}
+
+bool _hiddenQueryKey(String raw) {
+  String key;
+  try {
+    key = Uri.decodeQueryComponent(raw);
+  } catch (_) {
+    // a key that can not be read may be anything: hide its value
+    return true;
+  }
+  for (String part in key.split(RegExp(r'[\[\]]'))) {
+    if (part.isNotEmpty &&
+        Telescope._hiddenFields.contains(part.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// The part of [key] up to the first hidden key prefix, then

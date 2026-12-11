@@ -99,7 +99,7 @@ class TelescopeStore {
             'batch_id': e.batchId,
             'family_hash': e.familyHash,
             'type': e.type.slug,
-            'content': encoder.convert(e.content),
+            'content': e.json ?? encoder.convert(e.content),
             'created_at': e.createdAt,
           },
       ]);
@@ -151,18 +151,24 @@ class TelescopeStore {
     await table(TelescopeTables.monitoring).where('tag', tag).delete();
   });
 
-  /// remove the entries made before [before]
-  Future<void> pruneBefore(DateTime before) => _own(() async {
-    await _deleteTags('created_at < @before', <String, dynamic>{
-      'before': before,
-    });
-    await table(TelescopeTables.entries)
-        .where('created_at', '<', before)
-        .delete();
-  });
+  /// remove the entries made before [before], [chunk] rows a query
+  Future<void> pruneBefore(DateTime before, {int chunk = 1000}) =>
+      _own(() async {
+        while (true) {
+          List<Map<String, dynamic>> rows = await table(TelescopeTables.entries)
+              .select('sequence')
+              .where('created_at', '<', before)
+              .orderBy('sequence')
+              .limit(chunk)
+              .get();
+          if (rows.isEmpty) return;
+          await _deleteUpTo(int.parse('${rows.last['sequence']}'));
+          if (rows.length < chunk) return;
+        }
+      });
 
-  /// keep only the newest [max] entries
-  Future<void> keepNewest(int max) => _own(() async {
+  /// keep only the newest [max] entries, [chunk] rows a query
+  Future<void> keepNewest(int max, {int chunk = 1000}) => _own(() async {
     List<Map<String, dynamic>> rows = await table(TelescopeTables.entries)
         .select('sequence')
         .orderBy('sequence', 'desc')
@@ -171,9 +177,24 @@ class TelescopeStore {
         .get();
     if (rows.isEmpty) return;
     int last = int.parse('${rows.first['sequence']}');
+    while (true) {
+      List<Map<String, dynamic>> part = await table(TelescopeTables.entries)
+          .select('sequence')
+          .where('sequence', '<=', last)
+          .orderBy('sequence')
+          .limit(chunk)
+          .get();
+      if (part.isEmpty) return;
+      await _deleteUpTo(int.parse('${part.last['sequence']}'));
+      if (part.length < chunk) return;
+    }
+  });
+
+  /// remove the entries up to the sequence [last], with their tags
+  Future<void> _deleteUpTo(int last) async {
     await _deleteTags('sequence <= @last', <String, dynamic>{'last': last});
     await table(TelescopeTables.entries).where('sequence', '<=', last).delete();
-  });
+  }
 
   /// remove the tags of the entries that match [where]
   Future<void> _deleteTags(String where, Map<String, dynamic> values) {

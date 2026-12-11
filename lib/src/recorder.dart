@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io' show stderr;
+import 'dart:math';
 
 import 'entry.dart';
 import 'store.dart';
@@ -12,12 +13,27 @@ import 'telescope_config.dart';
 ///
 /// With `TelescopeConfig.filterBatch`, the entries of an open batch (a
 /// running request, job or task) wait until it ends, so the filter sees
-/// all of them.
+/// all of them. A batch that does not end within [maxBatchAge] (a
+/// stream that never closes, a job that crashed) is filtered with what
+/// it has then.
 class Recorder {
-  Recorder(this.config, this.store);
+  Recorder(
+    this.config,
+    this.store, {
+    this.maxBatchAge = const Duration(minutes: 1),
+    Random? random,
+  }) : _random = random ?? Random() {
+    // each isolate prunes at its own time, not all at once
+    _nextPrune = DateTime.now().add(_jitter(pruneEvery));
+  }
 
   final TelescopeConfig config;
   final TelescopeStore store;
+
+  /// an open batch older than this is filtered and written anyway
+  final Duration maxBatchAge;
+
+  final Random _random;
 
   /// a write starts at once when this many entries wait
   static const int batchSize = 500;
@@ -29,8 +45,7 @@ class Recorder {
 
   /// the entries of the open batches, oldest batch first. Only with a
   /// batch filter.
-  final LinkedHashMap<String, List<IncomingEntry>> _held =
-      LinkedHashMap<String, List<IncomingEntry>>();
+  final LinkedHashMap<String, _Held> _held = LinkedHashMap<String, _Held>();
 
   Timer? _timer;
   Future<void>? _writing;
@@ -41,7 +56,9 @@ class Recorder {
   /// the monitored tags, read from the table every [stateTtl]
   Set<String> monitored = <String>{};
   DateTime _stateReadAt = DateTime.utc(2000);
-  DateTime _prunedAt = DateTime.utc(2000);
+  Future<void>? _stateReading;
+  late DateTime _nextPrune;
+  Future<void>? _pruning;
   DateTime _warnedAt = DateTime.utc(2000);
 
   /// entries dropped because the buffer was full, for the warning
@@ -50,40 +67,90 @@ class Recorder {
   /// how often the pause switch and the monitored tags are read again
   static const Duration stateTtl = Duration(seconds: 2);
 
-  /// how often old entries are removed, in each isolate
+  /// how often old entries are removed, in each isolate (with a random
+  /// part, so the isolates do not prune at the same time)
   static const Duration pruneEvery = Duration(minutes: 5);
+
+  /// the rows of one prune query
+  static const int pruneChunk = 500;
+
+  /// true when the recording is paused, as of the last state read
+  bool get paused => _paused;
+
+  Duration _jitter(Duration base) =>
+      base + Duration(milliseconds: _random.nextInt(base.inMilliseconds));
+
+  /// True when [entry] is stored: the entry filter, or a monitored tag.
+  /// It reads the state of the table again in the background when it is
+  /// old.
+  bool wanted(IncomingEntry entry) {
+    _refreshState();
+    if (_paused) return false;
+    EntryFilter? filter = config.filter;
+    return filter == null ||
+        _monitoredTag(entry) ||
+        _safely(() => filter(entry));
+  }
+
+  /// read the pause switch and the monitored tags again when they are old
+  void _refreshState() {
+    if (_stateReading != null ||
+        DateTime.now().difference(_stateReadAt) <= stateTtl) {
+      return;
+    }
+    _stateReadAt = DateTime.now();
+    _stateReading = Zone.root.run(() async {
+      try {
+        var (bool paused, Set<String> tags) = await store.state();
+        _paused = paused;
+        monitored = tags;
+      } catch (error) {
+        _warn('can not read the state: $error');
+      } finally {
+        _stateReading = null;
+      }
+    });
+  }
+
+  /// The dashboard of this isolate changed the state: use it at once.
+  /// The other isolates read it within [stateTtl].
+  void noteState({bool? paused, String? monitor, String? unmonitor}) {
+    if (paused != null) _paused = paused;
+    if (monitor != null) monitored = <String>{...monitored, monitor};
+    if (unmonitor != null) {
+      monitored = <String>{...monitored}..remove(unmonitor);
+    }
+  }
 
   /// a request, job or task starts: hold its entries until [endBatch]
   void openBatch(String batchId) {
     if (config.filterBatch == null || _cancelled) return;
-    _held.putIfAbsent(batchId, () => <IncomingEntry>[]);
+    _held.putIfAbsent(batchId, () => _Held(DateTime.now()));
   }
 
   /// the batch ended: filter it and let it be written
   void endBatch(String batchId) {
-    List<IncomingEntry>? entries = _held.remove(batchId);
-    if (entries == null || entries.isEmpty) return;
-    _release(entries);
+    _Held? held = _held.remove(batchId);
+    if (held == null || held.entries.isEmpty) return;
+    _release(held.entries);
   }
 
   void add(IncomingEntry entry) {
     if (_cancelled) return;
+    _refreshState();
     if (_bytes + entry.size > config.maxBufferBytes) {
-      // the oldest open batch goes first, then new entries are dropped
-      if (_held.isNotEmpty) {
-        String oldest = _held.keys.first;
-        _release(_held.remove(oldest)!);
-      }
+      // write the buffer: its bytes are free at the start of the write
+      if (_writing == null && _buffer.isNotEmpty) unawaited(flush(held: false));
       if (_bytes + entry.size > config.maxBufferBytes) {
         dropped++;
-        _schedule(Duration.zero);
         return;
       }
     }
     _bytes += entry.size;
-    List<IncomingEntry>? held = _held[entry.batchId];
+    _Held? held = _held[entry.batchId];
     if (held != null) {
-      held.add(entry);
+      held.entries.add(entry);
+      _schedule(config.flushInterval);
       return;
     }
     _buffer.add(entry);
@@ -111,14 +178,33 @@ class Recorder {
     _schedule(config.flushInterval);
   }
 
+  /// filter and release the held batches older than [maxBatchAge]
+  void _releaseOld() {
+    DateTime now = DateTime.now();
+    for (String id in _held.keys.toList()) {
+      _Held held = _held[id]!;
+      if (now.difference(held.openedAt) < maxBatchAge) break;
+      _held.remove(id);
+      if (held.entries.isNotEmpty) _release(held.entries);
+    }
+  }
+
   void _schedule(Duration wait) {
     if (_timer != null && wait != Duration.zero) return;
     _timer?.cancel();
     // the root zone: the timer must not keep the zone of a request
-    _timer = Zone.root.createTimer(wait, () {
-      _timer = null;
-      unawaited(flush());
-    });
+    _timer = Zone.root.createTimer(wait, _tick);
+  }
+
+  void _tick() {
+    _timer = null;
+    _releaseOld();
+    // the open batches stay open: only a stop writes them early
+    unawaited(flush(held: false));
+    // look again for batches that grow old
+    if (_held.values.any((_Held h) => h.entries.isNotEmpty)) {
+      _schedule(config.flushInterval);
+    }
   }
 
   /// stop the timer; [flush] still writes what is left, also the held
@@ -129,8 +215,8 @@ class Recorder {
     _timer = null;
   }
 
-  /// write every waiting entry. The held batches go too: this runs at
-  /// shutdown.
+  /// write every waiting entry. With [held] (a stop), the open batches
+  /// go too, with what they have.
   Future<void> flush({bool held = true}) async {
     if (held) {
       for (String id in _held.keys.toList()) {
@@ -155,52 +241,51 @@ class Recorder {
   }
 
   Future<void> _write() async {
+    // the bytes are free at once, before the first await
     List<IncomingEntry> entries = _buffer;
     _buffer = <IncomingEntry>[];
     for (IncomingEntry e in entries) {
       _bytes -= e.size;
     }
     try {
-      DateTime now = DateTime.now();
-      if (now.difference(_stateReadAt) > stateTtl) {
-        var (bool paused, Set<String> tags) = await store.state();
-        _paused = paused;
-        monitored = tags;
-        _stateReadAt = now;
-      }
       if (dropped > 0) {
         _warn('$dropped entries were dropped: the buffer was full');
         dropped = 0;
       }
       if (_paused) return;
       await store.insert(keep(entries));
-      if (now.difference(_prunedAt) > pruneEvery) {
-        _prunedAt = now;
-        await prune();
-      }
+      _maybePrune();
     } catch (error) {
       _warn('can not write entries: $error');
     }
   }
 
-  /// the entries that the tagger and the entry filter keep. Monitored
-  /// tags win over the filter.
+  /// The entries that the tagger and the entry filter keep. Monitored
+  /// tags win over the filter. `Telescope` runs the same check before an
+  /// entry is made, when there is no batch filter.
   List<IncomingEntry> keep(List<IncomingEntry> entries) {
-    EntryTagger? tagger = config.tag;
-    if (tagger != null) {
-      for (IncomingEntry e in entries) {
-        try {
-          e.tags.addAll(tagger(e));
-        } catch (error) {
-          _warn('the tag callback failed: $error');
-        }
-      }
-    }
+    entries.forEach(tag);
     EntryFilter? filter = config.filter;
     return <IncomingEntry>[
       for (IncomingEntry e in entries)
-        if (filter == null || _monitoredTag(e) || _safely(() => filter(e))) e,
+        if (e.filtered ||
+            filter == null ||
+            _monitoredTag(e) ||
+            _safely(() => filter(e)))
+          e,
     ];
+  }
+
+  /// add the tags of `TelescopeConfig.tag` to [e], once
+  void tag(IncomingEntry e) {
+    EntryTagger? tagger = config.tag;
+    if (tagger == null || e.tagged) return;
+    e.tagged = true;
+    try {
+      e.tags.addAll(tagger(e));
+    } catch (error) {
+      _warn('the tag callback failed: $error');
+    }
   }
 
   bool _monitoredTag(IncomingEntry e) =>
@@ -216,14 +301,34 @@ class Recorder {
     }
   }
 
-  /// remove the entries over the age and count limits
+  /// start a prune in the background when it is time. The writes do not
+  /// wait for it.
+  void _maybePrune() {
+    if (_pruning != null || DateTime.now().isBefore(_nextPrune)) return;
+    _nextPrune = DateTime.now().add(_jitter(pruneEvery));
+    _pruning = Zone.root.run(() async {
+      try {
+        await prune();
+      } catch (error) {
+        _warn('can not prune: $error');
+      } finally {
+        _pruning = null;
+      }
+    });
+  }
+
+  /// remove the entries over the age and count limits, [pruneChunk] rows
+  /// a query
   Future<void> prune() async {
     if (config.pruneHours > 0) {
       await store.pruneBefore(
         DateTime.now().toUtc().subtract(Duration(hours: config.pruneHours)),
+        chunk: pruneChunk,
       );
     }
-    if (config.maxEntries > 0) await store.keepNewest(config.maxEntries);
+    if (config.maxEntries > 0) {
+      await store.keepNewest(config.maxEntries, chunk: pruneChunk);
+    }
   }
 
   /// one line a minute at most: the app must not drown in them
@@ -234,4 +339,12 @@ class Recorder {
     // stderr, not Logger: the log watcher would record the warning
     stderr.writeln('[telescope] $text');
   }
+}
+
+/// the entries of one open batch
+class _Held {
+  _Held(this.openedAt);
+
+  final DateTime openedAt;
+  final List<IncomingEntry> entries = <IncomingEntry>[];
 }

@@ -2,6 +2,7 @@ import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_core/testing.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/recorder.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -11,6 +12,15 @@ class SlowRouter extends Router {
   void register() {
     Route.get('slow-fail', slowFail);
     Route.get('slow-ok', slowOk);
+    Route.get('slow-fail-2', slowFail2);
+    Route.get('fast-fail', (DoxRequest req) => throw StateError('fast'));
+  }
+
+  /// a query, then 200 ms, then an error
+  Future<String> slowFail2(DoxRequest req) async {
+    await QueryBuilder.query('SELECT 3');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    throw StateError('late 2');
   }
 
   /// a query, a wait longer than the flush interval, then an error
@@ -66,5 +76,47 @@ void main() {
     expect(queries.map((StoredEntry e) => e.content['sql']), <String>[
       'SELECT 1',
     ]);
+  });
+
+  test('a fast request that ends does not end a slow one', () async {
+    await TelescopeStore(c).clear();
+    Future<TestResponse> slow = client.get('/slow-fail-2');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    (await client.get('/fast-fail')).expectStatus(500);
+    (await slow).expectStatus(500);
+    List<StoredEntry> requests = await stored(c, EntryType.request);
+    expect(
+      requests.map((StoredEntry e) => e.content['uri']),
+      containsAll(<String>['/slow-fail-2', '/fast-fail']),
+    );
+    StoredEntry slowReq = requests.firstWhere(
+      (StoredEntry e) => e.content['uri'] == '/slow-fail-2',
+    );
+    List<StoredEntry> batch = await TelescopeStore(c).batch(slowReq.batchId);
+    expect(
+      batch.map((StoredEntry e) => e.content['sql']),
+      contains('SELECT 3'),
+    );
+  });
+
+  test('a batch that never ends is written after its max age', () async {
+    await TelescopeStore(c).clear();
+    Recorder recorder = Recorder(
+      testConfig(c, filterBatch: hasError),
+      TelescopeStore(c),
+      maxBatchAge: const Duration(milliseconds: 50),
+    );
+    recorder.openBatch('never');
+    recorder.add(
+      IncomingEntry(EntryType.exception, <String, Object?>{
+          'class': 'X',
+        }, batchId: 'never')
+        ..json = '{"class":"X"}'
+        ..size = 13,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await recorder.flush(held: false);
+    expect(await TelescopeStore(c).list(EntryType.exception), hasLength(1));
+    recorder.cancel();
   });
 }

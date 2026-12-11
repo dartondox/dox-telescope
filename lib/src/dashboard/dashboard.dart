@@ -134,8 +134,10 @@ class TelescopeDashboard {
         if (tag.isNotEmpty && tag != TelescopeStore.pausedTag) {
           if (req.input('action') == 'remove') {
             await _store.unmonitor(tag);
+            currentRecorder()?.noteState(unmonitor: tag);
           } else {
             await _store.monitor(tag);
+            currentRecorder()?.noteState(monitor: tag);
           }
         }
         return redirect('$base/monitoring', status: 303);
@@ -143,7 +145,9 @@ class TelescopeDashboard {
 
   Future<DoxResponse> pause(DoxRequest req) =>
       _guard(req, post: true, () async {
-        await _store.setPaused(req.input('paused') == '1');
+        bool paused = req.input('paused') == '1';
+        await _store.setPaused(paused);
+        currentRecorder()?.noteState(paused: paused);
         return redirect(_back(req), status: 303);
       });
 

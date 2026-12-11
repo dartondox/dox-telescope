@@ -71,7 +71,11 @@ void main() {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Origin': client.baseUri.toString(),
       };
-      await TelescopeStore(c).unmonitor('watch-me');
+      (await client.post(
+        '/telescope/monitoring',
+        body: 'tag=watch-me&action=remove',
+        headers: form,
+      )).expectStatus(303);
       await TelescopeStore(c).clear();
       await Future<void>.delayed(const Duration(milliseconds: 2100));
       (await client.get('/q')).expectStatus(200);

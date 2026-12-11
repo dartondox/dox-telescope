@@ -27,23 +27,39 @@ class Shaper {
 
   static const String hidden = '********';
 
-  /// the safe copy of [content]. Its JSON is never longer than
-  /// [maxEntryBytes].
+  /// the JSON of the last [shape]: it is stored as it is
+  String json = '{}';
+
+  /// the safe copy of [content]. Its JSON ([json]) is never longer than
+  /// [maxEntryBytes] UTF-8 bytes; [used] is its real size.
   Map<String, Object?> shape(Map<String, Object?> content) {
     _left = maxEntryBytes;
     Map<String, Object?> out = _map(content, 0);
-    // the estimate is close; check the real size once
-    String json = const JsonEncoder().convert(out);
-    int size = utf8Length(json);
+    JsonEncoder encoder = const JsonEncoder();
+    String text = encoder.convert(out);
+    int size = utf8Length(text);
     if (size <= maxEntryBytes) {
+      json = text;
       _left = maxEntryBytes - size;
       return out;
     }
-    _left = 0;
-    return <String, Object?>{
-      'truncated': true,
-      'preview': cutBytes(json, maxEntryBytes - 64),
-    };
+    // the estimate was too low: keep a preview. It is escaped again in
+    // the JSON, so cut until the encoded result fits.
+    int room = maxEntryBytes - 64;
+    while (true) {
+      Map<String, Object?> cut = <String, Object?>{
+        'truncated': true,
+        'preview': cutBytes(text, room < 0 ? 0 : room),
+      };
+      String encoded = encoder.convert(cut);
+      int bytes = utf8Length(encoded);
+      if (bytes <= maxEntryBytes || room <= 0) {
+        json = encoded;
+        _left = maxEntryBytes - bytes;
+        return cut;
+      }
+      room -= bytes - maxEntryBytes + 16;
+    }
   }
 
   /// [value] alone, with the same rules (for a part of an entry)
