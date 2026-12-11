@@ -1,0 +1,209 @@
+import 'dart:async';
+import 'dart:io' show ContentType, HttpStatus;
+
+import 'package:dox_core/dox_core.dart';
+
+import '../entry.dart';
+import '../store.dart';
+import '../telescope.dart';
+import '../telescope_config.dart';
+import 'html.dart';
+import 'views.dart';
+
+/// The routes of the dashboard at `TelescopeConfig.path`. Plain HTML,
+/// rendered here; no script, no file from another site.
+///
+/// Every page checks `TelescopeConfig.authorize` first. A POST (pause,
+/// clear, monitoring) also needs an `Origin` (or `Sec-Fetch-Site`) of
+/// this same site, so another site can not send it with the cookies of
+/// a user. A GET never changes data.
+class TelescopeDashboard {
+  TelescopeDashboard(this.config);
+
+  final TelescopeConfig config;
+
+  String get base {
+    String p = config.path.startsWith('/') ? config.path : '/${config.path}';
+    return p.endsWith('/') ? p.substring(0, p.length - 1) : p;
+  }
+
+  static const int perPage = 50;
+
+  /// add the routes
+  void register() {
+    List<Object> mw = config.middleware;
+    String b = base.substring(1);
+    Route.get(b, <dynamic>[...mw, home]);
+    Route.get('$b/monitoring', <dynamic>[...mw, monitoring]);
+    Route.post('$b/monitoring', <dynamic>[...mw, changeMonitoring]);
+    Route.post('$b/pause', <dynamic>[...mw, pause]);
+    Route.post('$b/clear', <dynamic>[...mw, clear]);
+    Route.get('$b/{type}', <dynamic>[...mw, list]);
+    Route.get('$b/{type}/{uuid}', <dynamic>[...mw, show]);
+  }
+
+  TelescopeStore get _store => TelescopeStore(config.connection);
+
+  Future<DoxResponse> home(DoxRequest req) =>
+      _guard(req, () async => redirect('$base/requests', status: 303));
+
+  Future<DoxResponse> list(DoxRequest req) => _guard(req, () async {
+    EntryType? type = EntryType.fromSlug('${req.param['type']}');
+    if (type == null) return _notFound(req);
+    String tag = '${req.input('tag') ?? ''}'.trim();
+    int page = req.integer('page', 1).clamp(1, 100000);
+    List<StoredEntry> entries = await _store.list(type, tag: tag, page: page);
+    Map<String, int> families = type == EntryType.exception
+        ? await _store.familyCounts(<String>[
+            for (StoredEntry e in entries) ?e.familyHash,
+          ])
+        : const <String, int>{};
+    String body = Views(base).list(
+      type,
+      entries,
+      tag: tag,
+      page: page,
+      hasMore: entries.length == perPage,
+      families: families,
+    );
+    return _html(
+      Html.page(
+        title: type.title,
+        nav: await _nav(type.slug),
+        body: body,
+        refresh: 5,
+      ),
+    );
+  });
+
+  Future<DoxResponse> show(DoxRequest req) => _guard(req, () async {
+    StoredEntry? entry = await _store.find('${req.param['uuid']}');
+    if (entry == null || entry.type?.slug != '${req.param['type']}') {
+      return _notFound(req);
+    }
+    List<StoredEntry> batch = await _store.batch(entry.batchId);
+    List<String> tags = await _store.tagsOf(entry.uuid);
+    String? hash = entry.familyHash;
+    int occurrences = 0;
+    if (hash != null && entry.type == EntryType.exception) {
+      occurrences = (await _store.familyCounts(<String>[hash]))[hash] ?? 0;
+    }
+    String body = Views(base).detail(entry, batch, tags, occurrences);
+    return _html(
+      Html.page(
+        title: entry.type?.title ?? 'Entry',
+        nav: await _nav(entry.type?.slug ?? ''),
+        body: body,
+      ),
+    );
+  });
+
+  Future<DoxResponse> monitoring(DoxRequest req) => _guard(req, () async {
+    var (_, Set<String> tags) = await _store.state();
+    return _html(
+      Html.page(
+        title: 'Monitoring',
+        nav: await _nav('monitoring'),
+        body: Views(base).monitoring(tags),
+      ),
+    );
+  });
+
+  Future<DoxResponse> changeMonitoring(DoxRequest req) =>
+      _guard(req, post: true, () async {
+        String tag = '${req.input('tag') ?? ''}'.trim();
+        if (tag.isNotEmpty && tag != TelescopeStore.pausedTag) {
+          if (req.input('action') == 'remove') {
+            await _store.unmonitor(tag);
+          } else {
+            await _store.monitor(tag);
+          }
+        }
+        return redirect('$base/monitoring', status: 303);
+      });
+
+  Future<DoxResponse> pause(DoxRequest req) =>
+      _guard(req, post: true, () async {
+        await _store.setPaused(req.input('paused') == '1');
+        return redirect(_back(req), status: 303);
+      });
+
+  Future<DoxResponse> clear(DoxRequest req) =>
+      _guard(req, post: true, () async {
+        await _store.clear();
+        return redirect('$base/requests', status: 303);
+      });
+
+  /// back to a dashboard page, never to another site
+  String _back(DoxRequest req) {
+    String to = '${req.input('back') ?? ''}';
+    return to.startsWith('$base/') && !to.startsWith('//')
+        ? to
+        : '$base/requests';
+  }
+
+  Future<String> _nav(String current) async {
+    var (bool paused, _) = await _store.state();
+    return Views(base).nav(current, paused);
+  }
+
+  /// runs [body] when the user may see the dashboard. Its queries are
+  /// not recorded.
+  Future<DoxResponse> _guard(
+    DoxRequest req,
+    Future<DoxResponse> Function() body, {
+    bool post = false,
+  }) {
+    return Telescope.withoutRecording(() async {
+      if (!await allowed(req)) {
+        return _text('Forbidden', HttpStatus.forbidden);
+      }
+      if (post && !sameSite(req)) {
+        return _text('Forbidden: cross-site request', HttpStatus.forbidden);
+      }
+      return body();
+    });
+  }
+
+  /// [TelescopeConfig.authorize], or the local environment when it is
+  /// not set
+  Future<bool> allowed(DoxRequest req) async {
+    TelescopeGate? gate = config.authorize;
+    if (gate == null) return TelescopeConfig.isLocal;
+    try {
+      return await gate(req);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// true when the browser says the request comes from this site
+  static bool sameSite(DoxRequest req) {
+    String? origin = req.header('origin');
+    if (origin != null && origin != 'null') {
+      Uri? uri = Uri.tryParse(origin);
+      return uri != null && uri.hasAuthority && uri.authority == req.host();
+    }
+    return req.header('sec-fetch-site') == 'same-origin';
+  }
+
+  DoxResponse _html(String html) =>
+      _secure(response(html).contentType(ContentType.html));
+
+  DoxResponse _text(String text, int status) =>
+      _secure(response(text).statusCode(status).contentType(ContentType.text));
+
+  DoxResponse _notFound(DoxRequest req) => _text('Not found', 404);
+
+  /// no script runs on the page, and no other site may frame it
+  static DoxResponse _secure(DoxResponse res) => res
+      .header(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+            "frame-src 'self'; form-action 'self'; base-uri 'none'; "
+            "frame-ancestors 'none'",
+      )
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Referrer-Policy', 'no-referrer')
+      .header('Cache-Control', 'no-store');
+}

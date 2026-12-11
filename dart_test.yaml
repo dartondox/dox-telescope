@@ -1,0 +1,2 @@
+# the test files share the same tables, so run them one at a time
+concurrency: 1

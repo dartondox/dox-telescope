@@ -1,0 +1,368 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:dox_core/dox_core.dart' hide Schema;
+import 'package:dox_core/testing.dart';
+import 'package:dox_orm/dox_orm.dart';
+import 'package:dox_telescope/dox_telescope.dart';
+import 'package:test/test.dart';
+
+import 'support.dart';
+
+class AppRouter extends Router {
+  @override
+  void register() {
+    Route.get('posts/{id}', postThenThrow);
+    Route.get('n/{n}', one);
+    Route.post('echo', echo);
+    Route.get('echo/{v}', echoParam);
+    Route.get('log', log);
+    Route.get('dup', dup);
+    Route.get('ignored/x', (DoxRequest req) => 'ignored');
+  }
+
+  Future<String> postThenThrow(DoxRequest req, String id) async {
+    await QueryBuilder.table('items').where('id', id).get();
+    await QueryBuilder.table('items').where('name', 'a').get();
+    throw StateError('post $id failed');
+  }
+
+  Future<String> one(DoxRequest req, String n) async {
+    await Future<void>.delayed(Duration(milliseconds: Random().nextInt(20)));
+    await QueryBuilder.table('items').where('id', int.parse(n)).get();
+    return 'ok $n';
+  }
+
+  Future<String> dup(DoxRequest req) async {
+    await QueryBuilder.table('items').where('id', 1).get();
+    await QueryBuilder.table('items').where('id', 2).get();
+    return 'dup';
+  }
+
+  Map<String, dynamic> echo(DoxRequest req) => req.all();
+
+  Future<String> echoParam(DoxRequest req, String v) async {
+    await QueryBuilder.table('items').where('name', v).get();
+    return v;
+  }
+
+  String log(DoxRequest req) {
+    Logger.warn('hello <b>world</b>', <String, String>{'password': 'p'});
+    Telescope.dump(<String, Object>{'a': 1, 'token': 't'});
+    return 'logged';
+  }
+}
+
+void main() {
+  late DoxTestClient client;
+  const String c = 'telescope';
+
+  setUpAll(() async {
+    SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
+    await remakeTables(c);
+    DBDriver db = SqlQueryBuilder().getDBDriver();
+    await db.execute('CREATE TABLE items (id INTEGER, name TEXT)');
+    client = await DoxTestClient.start(
+      AppConfig(
+        appKey: 'k' * 32,
+        routers: <Router>[AppRouter()],
+        providers: <DoxProvider>[
+          TelescopeProvider(
+            TelescopeConfig(
+              enabled: true,
+              connection: c,
+              authorize: allowAll,
+              filter: keepAll,
+              ignorePaths: <String>['/ignored'],
+              flushInterval: const Duration(milliseconds: 5),
+            ),
+          ),
+        ],
+      ),
+    );
+  });
+
+  tearDownAll(() async {
+    await client.close();
+    await Telescope.stop();
+  });
+
+  setUp(() => TelescopeStore(c).clear());
+
+  test('a request, its two queries and its exception share a batch', () async {
+    (await client.get('/posts/7')).expectStatus(500);
+    List<StoredEntry> requests = await stored(c, EntryType.request);
+    expect(requests, hasLength(1));
+    StoredEntry req = requests.single;
+    expect(req.content['method'], 'GET');
+    expect(req.content['uri'], '/posts/7');
+    expect(req.content['route'], '/posts/{id}');
+    expect(req.content['status'], 500);
+    expect(req.content['ip'], '127.0.0.1');
+    expect(req.content['duration'], isA<num>());
+
+    List<StoredEntry> queries = await stored(c, EntryType.query);
+    expect(queries, hasLength(2));
+    expect(
+      queries.map((StoredEntry q) => q.batchId),
+      everyElement(req.batchId),
+    );
+    expect(queries.first.content['sql'], contains('items'));
+    expect(queries.first.content['connection'], 'sqlite');
+    expect(
+      (queries.first.content['bindings'] as Map<dynamic, dynamic>).values,
+      contains('7'),
+    );
+
+    List<StoredEntry> errors = await stored(c, EntryType.exception);
+    expect(errors, hasLength(1));
+    expect(errors.single.batchId, req.batchId);
+    expect(errors.single.content['class'], 'StateError');
+    expect(errors.single.content['message'], contains('post 7 failed'));
+    expect(errors.single.content['trace'], contains('telescope_http_test'));
+
+    // the detail page lists them
+    TestResponse page = await client.get('/telescope/requests/${req.uuid}');
+    page.expectStatus(200);
+    expect(page.body, contains('Queries (2)'));
+    expect(page.body, contains('Exceptions (1)'));
+    expect(page.body, contains('post 7 failed'));
+    expect(page.body, isNot(contains('duplicate')));
+  });
+
+  test('the same SQL twice in a request is marked duplicate', () async {
+    (await client.get('/dup')).expectStatus(200);
+    StoredEntry req = (await stored(c, EntryType.request)).single;
+    TestResponse page = await client.get('/telescope/requests/${req.uuid}');
+    expect(RegExp('duplicate').allMatches(page.body), hasLength(2));
+  });
+
+  test('concurrent requests keep their own batch', () async {
+    await Future.wait(<Future<TestResponse>>[
+      for (int i = 0; i < 30; i++) client.get('/n/$i'),
+    ]);
+    List<StoredEntry> requests = await stored(c, EntryType.request);
+    List<StoredEntry> queries = await stored(c, EntryType.query);
+    expect(requests, hasLength(30));
+    expect(queries, hasLength(30));
+    Map<String, String> pathOfBatch = <String, String>{
+      for (StoredEntry r in requests) r.batchId: '${r.content['uri']}',
+    };
+    expect(pathOfBatch, hasLength(30));
+    for (StoredEntry q in queries) {
+      Object? n =
+          (q.content['bindings'] as Map<dynamic, dynamic>).values.single;
+      expect(pathOfBatch[q.batchId], '/n/$n');
+    }
+  });
+
+  test('secrets are hidden before they are stored', () async {
+    (await client.post(
+      '/echo',
+      body: <String, Object>{
+        'name': 'ann',
+        'password': 'hunter2',
+        'password_confirmation': 'hunter2',
+        'nested': <String, String>{'token': 'abc', 'Secret': 's'},
+      },
+      headers: <String, String>{
+        'Authorization': 'Bearer xyz',
+        'Cookie': 'sid=1',
+        'X-CSRF-TOKEN': 'csrf',
+      },
+    )).expectStatus(200);
+    StoredEntry req = (await stored(c, EntryType.request)).single;
+    Map<dynamic, dynamic> payload =
+        req.content['payload'] as Map<dynamic, dynamic>;
+    expect(payload['name'], 'ann');
+    expect(payload['password'], '********');
+    expect(payload['password_confirmation'], '********');
+    expect(payload['nested'], <String, String>{
+      'token': '********',
+      'Secret': '********',
+    });
+    Map<dynamic, dynamic> headers =
+        req.content['headers'] as Map<dynamic, dynamic>;
+    expect(headers['authorization'], '********');
+    expect(headers['cookie'], '********');
+    expect(headers['x-csrf-token'], '********');
+    // the answer echoes the input: hidden too
+    expect(
+      (req.content['response'] as Map<dynamic, dynamic>)['password'],
+      '********',
+    );
+    String text = (await TelescopeStore(c).find(req.uuid))!.content.toString();
+    expect(text, isNot(contains('hunter2')));
+    expect(text, isNot(contains('xyz')));
+  });
+
+  test('the dashboard escapes every value', () async {
+    const String evil = '<script>alert(1)</script>';
+    (await client.get(
+      '/echo/${Uri.encodeComponent(evil)}',
+      headers: <String, String>{'X-Evil': evil},
+    )).expectStatus(200);
+    StoredEntry req = (await stored(c, EntryType.request)).single;
+    expect((req.content['headers'] as Map<dynamic, dynamic>)['x-evil'], evil);
+    expect(req.content['response'], evil);
+    StoredEntry query = (await stored(c, EntryType.query)).single;
+    expect(
+      (query.content['bindings'] as Map<dynamic, dynamic>).values.single,
+      evil,
+    );
+
+    for (String path in <String>[
+      '/telescope/requests',
+      '/telescope/requests/${req.uuid}',
+      '/telescope/queries',
+      '/telescope/queries/${query.uuid}',
+      '/telescope/requests?tag=${Uri.encodeQueryComponent(evil)}',
+    ]) {
+      TestResponse page = await client.get(path);
+      page.expectStatus(200);
+      expect(page.body, isNot(contains('<script')), reason: path);
+      expect(
+        page.header('content-security-policy'),
+        contains("default-src 'none'"),
+      );
+    }
+    TestResponse detail = await client.get('/telescope/requests/${req.uuid}');
+    expect(detail.body, contains('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  });
+
+  test('Telescope does not record itself, nor ignored paths', () async {
+    (await client.get('/ignored/x')).expectStatus(200);
+    (await client.get('/telescope/requests')).expectStatus(200);
+    (await client.get('/telescope/queries')).expectStatus(200);
+    await Telescope.flush();
+    expect(await stored(c, EntryType.request), isEmpty);
+    expect(await stored(c, EntryType.query), isEmpty);
+  });
+
+  test('logs and dumps', () async {
+    (await client.get('/log')).expectStatus(200);
+    List<StoredEntry> requests = await stored(c, EntryType.request);
+    StoredEntry log = (await stored(c, EntryType.log)).single;
+    expect(log.batchId, requests.single.batchId);
+    expect(log.content['level'], 'warn');
+    expect(log.content['message'], 'hello <b>world</b>');
+    expect(log.content['context'], <String, String>{'password': '********'});
+    StoredEntry dump = (await stored(c, EntryType.dump)).single;
+    expect(dump.content['dump'], <String, Object>{'a': 1, 'token': '********'});
+    TestResponse page = await client.get('/telescope/logs/${log.uuid}');
+    expect(page.body, contains('hello &lt;b&gt;world&lt;/b&gt;'));
+  });
+
+  test('exceptions of the same place are counted', () async {
+    for (int i = 0; i < 3; i++) {
+      (await client.get('/posts/$i')).expectStatus(500);
+    }
+    List<StoredEntry> errors = await stored(c, EntryType.exception);
+    expect(errors.map((StoredEntry e) => e.familyHash).toSet(), hasLength(1));
+    TestResponse list = await client.get('/telescope/exceptions');
+    expect(list.body, contains('3 times'));
+    TestResponse detail = await client.get(
+      '/telescope/exceptions/${errors.first.uuid}',
+    );
+    expect(detail.body, contains('3 times'));
+    expect(detail.body, contains('Requests (1)'));
+  });
+
+  test('tags: auto tags and the tag search', () async {
+    (await client.get('/n/1')).expectStatus(200);
+    (await client.get('/posts/1')).expectStatus(500);
+    StoredEntry bad = (await stored(
+      c,
+      EntryType.request,
+    )).firstWhere((StoredEntry e) => e.content['status'] == 500);
+    expect(await TelescopeStore(c).tagsOf(bad.uuid), contains('status:500'));
+    List<StoredEntry> found = await TelescopeStore(c)
+        .list(EntryType.request, tag: 'status:500');
+    expect(found.map((StoredEntry e) => e.uuid), <String>[bad.uuid]);
+    TestResponse page = await client.get('/telescope/requests?tag=status:500');
+    expect(page.body, contains('/posts/1'));
+    expect(page.body, isNot(contains('/n/1')));
+  });
+
+  test('POST actions need the same site', () async {
+    (await client.get('/n/1')).expectStatus(200);
+    await Telescope.flush();
+    Map<String, String> form = <String, String>{
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
+    String origin = client.baseUri.toString();
+    (await client.post('/telescope/clear', headers: form)).expectStatus(403);
+    (await client.post(
+      '/telescope/clear',
+      headers: <String, String>{...form, 'Origin': 'https://evil.example'},
+    )).expectStatus(403);
+    expect(await stored(c, EntryType.request), hasLength(1));
+    // a GET never changes data
+    (await client.get('/telescope/clear')).expectStatus(404);
+    (await client.post(
+      '/telescope/clear',
+      headers: <String, String>{...form, 'Origin': origin},
+    )).expectStatus(303);
+    expect(await stored(c, EntryType.request), isEmpty);
+  });
+
+  test('pause stops the recording, on every isolate', () async {
+    Map<String, String> headers = <String, String>{
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Origin': client.baseUri.toString(),
+    };
+    (await client.post(
+      '/telescope/pause',
+      body: 'paused=1',
+      headers: headers,
+    )).expectStatus(303);
+    expect((await TelescopeStore(c).state()).$1, isTrue);
+    TestResponse page = await client.get('/telescope/requests');
+    expect(page.body, contains('Resume recording'));
+    // the recorder reads the switch again after its state ttl
+    await Future<void>.delayed(const Duration(milliseconds: 2100));
+    await Telescope.flush();
+    (await client.get('/n/1')).expectStatus(200);
+    expect(await stored(c, EntryType.request), isEmpty);
+    (await client.post(
+      '/telescope/pause',
+      body: 'paused=0',
+      headers: headers,
+    )).expectStatus(303);
+    await Future<void>.delayed(const Duration(milliseconds: 2100));
+    await Telescope.flush();
+    (await client.get('/n/2')).expectStatus(200);
+    expect(await stored(c, EntryType.request), hasLength(1));
+  });
+
+  test('monitored tags', () async {
+    Map<String, String> headers = <String, String>{
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Origin': client.baseUri.toString(),
+    };
+    (await client.post(
+      '/telescope/monitoring',
+      body: 'tag=${Uri.encodeQueryComponent('<b>x</b>')}',
+      headers: headers,
+    )).expectStatus(303);
+    expect((await TelescopeStore(c).state()).$2, <String>{'<b>x</b>'});
+    TestResponse page = await client.get('/telescope/monitoring');
+    expect(page.body, contains('&lt;b&gt;x&lt;/b&gt;'));
+    (await client.post(
+      '/telescope/monitoring',
+      body: 'tag=${Uri.encodeQueryComponent('<b>x</b>')}&action=remove',
+      headers: headers,
+    )).expectStatus(303);
+    expect((await TelescopeStore(c).state()).$2, isEmpty);
+  });
+
+  test('the default connection gets no entry', () async {
+    (await client.get('/n/1')).expectStatus(200);
+    expect(await stored(c, EntryType.request), hasLength(1));
+    DBDriver main = SqlQueryBuilder().getDBDriver();
+    await expectLater(
+      main.query('SELECT * FROM telescope_entries'),
+      throwsA(anything),
+    );
+  });
+}

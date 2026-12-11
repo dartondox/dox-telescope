@@ -1,0 +1,79 @@
+import 'dart:io';
+
+import 'package:dox_core/dox_core.dart' hide Schema;
+import 'package:dox_orm/dox_orm.dart';
+import 'package:dox_telescope/dox_telescope.dart';
+
+/// SQLite always runs. Postgres runs when `PG_PORT` is set.
+Map<String, String> env = Platform.environment;
+
+DatabaseConfig dbConfig = DatabaseConfig(
+  connection: 'sqlite',
+  connections: <String, ConnectionConfig>{
+    'sqlite': ConnectionConfig(
+      driver: Driver.sqlite,
+      database: ':memory:',
+      debug: false,
+    ),
+    // the Telescope connection of the tests: an own database
+    'telescope': ConnectionConfig(
+      driver: Driver.sqlite,
+      database: ':memory:',
+      debug: false,
+    ),
+    'postgres': ConnectionConfig(
+      driver: Driver.postgres,
+      host: '127.0.0.1',
+      port: int.parse(env['PG_PORT'] ?? '5432'),
+      user: 'postgres',
+      password: 'postgres',
+      database: 'postgres',
+      debug: false,
+    ),
+  },
+);
+
+/// the Telescope connections the tests run on
+List<String> get connections => <String>[
+  'telescope',
+  if (env['PG_PORT'] != null) 'postgres',
+];
+
+/// Remake the Telescope tables on [connection].
+Future<void> remakeTables(String connection) async {
+  Schema schema = Schema(SqlQueryBuilder().getDBDriver(connection));
+  await TelescopeTables.down(schema);
+  await TelescopeTables.up(schema);
+}
+
+/// a config for tests: on, on [connection], open dashboard, fast flush
+TelescopeConfig testConfig(
+  String connection, {
+  List<Watcher>? watchers,
+  EntryFilter? filter,
+  BatchFilter? filterBatch,
+  EntryTagger? tag,
+  int maxContentBytes = 16 * 1024,
+}) => TelescopeConfig(
+  enabled: true,
+  connection: connection,
+  authorize: allowAll,
+  watchers: watchers,
+  filter: filter ?? keepAll,
+  filterBatch: filterBatch,
+  tag: tag,
+  maxContentBytes: maxContentBytes,
+  flushInterval: const Duration(milliseconds: 5),
+);
+
+bool allowAll(DoxRequest req) => true;
+
+bool keepAll(IncomingEntry entry) => true;
+
+/// every stored entry of [type] on [connection], oldest first
+Future<List<StoredEntry>> stored(String connection, EntryType type) async {
+  await Telescope.flush();
+  List<StoredEntry> all = await TelescopeStore(connection)
+      .list(type, perPage: 1000);
+  return all.reversed.toList();
+}
