@@ -127,8 +127,8 @@ void main() {
     // the detail page lists them
     TestResponse page = await client.get('/telescope/requests/${req.uuid}');
     page.expectStatus(200);
-    expect(page.body, contains('Queries (2)'));
-    expect(page.body, contains('Exceptions (1)'));
+    expect(page.body, contains(tabLabel('Queries', 2)));
+    expect(page.body, contains(tabLabel('Exceptions', 1)));
     expect(page.body, contains('post 7 failed'));
     expect(page.body, isNot(contains('duplicate')));
   });
@@ -233,6 +233,112 @@ void main() {
     expect(detail.body, contains('&lt;script&gt;alert(1)&lt;/script&gt;'));
   });
 
+  test('every page escapes every field of every type', () async {
+    // a quote that would end an attribute, and a tag
+    const String evil = 'x"onmouseover=alert(1) <script>alert(1)</script>';
+    const List<String> keys = <String>[
+      'summary',
+      'method',
+      'uri',
+      'route',
+      'controller_action',
+      'status',
+      'duration',
+      'ip',
+      'user',
+      'memory',
+      'isolate',
+      'connection',
+      'sql',
+      'time',
+      'class',
+      'message',
+      'place',
+      'trace',
+      'level',
+      'context',
+      'source',
+      'dump',
+      'name',
+      'job_id',
+      'queue',
+      'attempts',
+      'tries',
+      'delay',
+      'error',
+      'batch_id',
+      'total_jobs',
+      'failed_jobs',
+      'expression',
+      'outcome',
+      'type',
+      'key',
+      'value',
+      'expiration',
+      'ability',
+      'result',
+      'url',
+      'response_size',
+      'subject',
+      'from',
+      'to',
+      'cc',
+      'bcc',
+      'message_id',
+      'text',
+      'html',
+      'notification',
+      'channel',
+      'notifiable',
+      'model',
+      'action',
+      'command',
+      'changes',
+    ];
+    Map<String, Object?> content() => <String, Object?>{
+      for (String k in keys) k: evil,
+      'headers': <String, Object?>{evil: evil},
+      'response_headers': <String, Object?>{evil: evil},
+      'payload': <String, Object?>{
+        evil: <Object?>[evil, 1, true, null],
+      },
+      'session': <String, Object?>{evil: evil},
+      'response': evil,
+      'bindings': <String, Object?>{evil: evil},
+      'data': <String, Object?>{evil: evil},
+    };
+    TelescopeStore store = TelescopeStore(c);
+    List<IncomingEntry> entries = <IncomingEntry>[
+      for (EntryType type in EntryType.values)
+        IncomingEntry(
+          type,
+          content(),
+          tags: <String>[evil],
+          familyHash: evil,
+          batchId: 'b-$evil',
+        ),
+    ];
+    await store.insert(entries);
+    await store.monitor(evil);
+    List<String> paths = <String>[
+      '/telescope/monitoring',
+      for (IncomingEntry e in entries) ...<String>[
+        '/telescope/${e.type.slug}',
+        '/telescope/${e.type.slug}?live=1',
+        '/telescope/${e.type.slug}?tag=${Uri.encodeQueryComponent(evil)}',
+        '/telescope/${e.type.slug}/${e.uuid}',
+      ],
+    ];
+    for (String path in paths) {
+      TestResponse page = await client.get(path);
+      page.expectStatus(200);
+      expect(page.body, isNot(contains('<script')), reason: path);
+      expect(page.body, isNot(contains('"onmouseover')), reason: path);
+      expect(page.body, contains('&quot;onmouseover'), reason: path);
+    }
+    await store.unmonitor(evil);
+  });
+
   test('Telescope does not record itself, nor ignored paths', () async {
     (await client.get('/ignored/x')).expectStatus(200);
     (await client.get('/telescope/requests')).expectStatus(200);
@@ -268,7 +374,7 @@ void main() {
       '/telescope/exceptions/${errors.first.uuid}',
     );
     expect(detail.body, contains('3 times'));
-    expect(detail.body, contains('Requests (1)'));
+    expect(detail.body, contains(tabLabel('Requests', 1)));
   });
 
   test('tags: auto tags and the tag search', () async {

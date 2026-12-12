@@ -45,7 +45,7 @@ TelescopeConfig(enabled: env.telescopeEnabled)
 
 ## The dashboard
 
-The dashboard has one list page for each type of entry, and one page for each entry. A list page refreshes every 5 seconds. Each list page has a search by tag.
+The dashboard has one list page for each type of entry, and one page for each entry. Each list page has a search by tag. The **Go live** button refreshes the list every 5 seconds. Click **Live** to stop the refresh. The pages use no script.
 
 The page of a request shows its queries, logs, exceptions, cache calls, models, emails and the jobs that it dispatched. A query that runs two times in one request has the mark `duplicate`. A slow query has the mark `slow`.
 

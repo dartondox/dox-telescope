@@ -71,59 +71,74 @@ class TelescopeDashboard {
     if (type == null) return _notFound(req);
     String tag = fitTag('${req.input('tag') ?? ''}'.trim());
     int page = req.integer('page', 1).clamp(1, 100000);
+    bool live = req.input('live') == '1';
     List<StoredEntry> entries = await _store.list(type, tag: tag, page: page);
     Map<String, int> families = type == EntryType.exception
         ? await _store.familyCounts(<String>[
             for (StoredEntry e in entries) ?e.familyHash,
           ])
         : const <String, int>{};
-    String body = Views(base).list(
-      type,
-      entries,
-      tag: tag,
-      page: page,
-      hasMore: entries.length == perPage,
-      families: families,
-    );
+    Views v = await _views(live: live);
+    String here = '$base/${type.slug}';
+    String title = tag.isEmpty
+        ? Html.esc(type.title)
+        : '<a href="${Html.esc(here)}">${Html.esc(type.title)}</a>'
+              '<span class="crumb">tag ${Html.esc(tag)}</span>';
     return _html(
-      Html.page(
-        title: type.title,
-        nav: await _nav(type.slug),
-        body: body,
-        refresh: 5,
+      v.page(
+        title: tag.isEmpty ? type.title : '${type.title}: $tag',
+        current: type.slug,
+        top: v.top(title, type: type, tag: tag),
+        body: v.list(
+          type,
+          entries,
+          tag: tag,
+          page: page,
+          hasMore: entries.length == perPage,
+          families: families,
+        ),
+        refresh: live ? 5 : 0,
       ),
     );
   });
 
   Future<DoxResponse> show(DoxRequest req) => _guard(req, () async {
     StoredEntry? entry = await _store.find('${req.param['uuid']}');
-    if (entry == null || entry.type?.slug != '${req.param['type']}') {
+    EntryType? type = entry?.type;
+    if (entry == null || type == null || type.slug != '${req.param['type']}') {
       return _notFound(req);
     }
     List<StoredEntry> batch = await _store.batch(entry.batchId);
     List<String> tags = await _store.tagsOf(entry.uuid);
     String? hash = entry.familyHash;
     int occurrences = 0;
-    if (hash != null && entry.type == EntryType.exception) {
+    if (hash != null && type == EntryType.exception) {
       occurrences = (await _store.familyCounts(<String>[hash]))[hash] ?? 0;
     }
-    String body = Views(base).detail(entry, batch, tags, occurrences);
+    Views v = await _views();
+    String here = '$base/${type.slug}';
+    String title =
+        '<a href="${Html.esc(here)}">${Html.esc(type.title)}</a>'
+        '<span class="crumb">Details</span>';
     return _html(
-      Html.page(
-        title: entry.type?.title ?? 'Entry',
-        nav: await _nav(entry.type?.slug ?? ''),
-        body: body,
+      v.page(
+        title: '${type.title} details',
+        current: type.slug,
+        top: v.top(title, back: '$here/${entry.uuid}'),
+        body: v.detail(entry, batch, tags, occurrences),
       ),
     );
   });
 
   Future<DoxResponse> monitoring(DoxRequest req) => _guard(req, () async {
     var (_, Set<String> tags) = await _store.state();
+    Views v = await _views();
     return _html(
-      Html.page(
-        title: 'Monitoring',
-        nav: await _nav('monitoring'),
-        body: Views(base).monitoring(tags),
+      v.page(
+        title: 'Monitored tags',
+        current: 'monitoring',
+        top: v.top('Monitored tags', back: '$base/monitoring'),
+        body: v.monitoring(tags),
       ),
     );
   });
@@ -165,9 +180,15 @@ class TelescopeDashboard {
         : '$base/requests';
   }
 
-  Future<String> _nav(String current) async {
+  /// the views, with the paused state and the menu counts
+  Future<Views> _views({bool live = false}) async {
     var (bool paused, _) = await _store.state();
-    return Views(base).nav(current, paused);
+    return Views(
+      base,
+      counts: await _store.typeCounts(),
+      paused: paused,
+      live: live,
+    );
   }
 
   /// runs [body] when the user may see the dashboard. Its queries are

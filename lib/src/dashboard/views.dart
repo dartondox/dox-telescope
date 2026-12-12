@@ -1,145 +1,669 @@
 import '../entry.dart';
 import '../store.dart';
 import '../telescope.dart';
+import 'code_views.dart';
 import 'html.dart';
+import 'icons.dart';
+
+/// One column of a list: its head, its cell (markup) and its class.
+class Column {
+  const Column(this.head, this.cell, {this.cls = ''});
+
+  final String head;
+  final String Function(StoredEntry e) cell;
+  final String cls;
+}
 
 /// The HTML of each dashboard page. Every entry value goes through
 /// `Html.esc` (or a helper that calls it).
 class Views {
-  Views(this.base);
+  Views(
+    this.base, {
+    DateTime? now,
+    this.counts = const <String, int>{},
+    this.paused = false,
+    this.live = false,
+  }) : now = now ?? DateTime.now().toUtc();
 
   /// the dashboard path, like `/telescope`
   final String base;
+  final DateTime now;
 
-  static String _time(StoredEntry e) {
-    DateTime? t = e.createdAt;
-    if (t == null) return '';
-    String s = t.toIso8601String();
-    return '${s.substring(0, 10)} ${s.substring(11, 19)}';
-  }
+  /// the number of entries of each type, by slug
+  final Map<String, int> counts;
+  final bool paused;
+
+  /// the list refreshes itself (`?live=1`)
+  final bool live;
+
+  // ---- small parts ----
 
   static String _s(Object? v) => v == null ? '' : '$v';
 
-  static String _short(Object? v, [int max = 120]) {
-    String s = _s(v).replaceAll(RegExp(r'\s+'), ' ');
-    return s.length > max ? '${s.substring(0, max)}...' : s;
-  }
-
-  static String _status(Object? status) {
-    int code = int.tryParse(_s(status)) ?? 0;
-    String kind = code >= 500
-        ? 'bad'
-        : code >= 400
-        ? 'warn'
-        : 'ok';
-    return Html.badge(status, kind);
-  }
-
   String link(StoredEntry e) => '$base/${e.type?.slug}/${e.uuid}';
 
-  /// the menu, with the types that have a watcher
-  String nav(String current, bool paused) {
-    StringBuffer out = StringBuffer('<nav>');
-    for (EntryType t in EntryType.values) {
-      if (!Telescope.watches(t)) continue;
-      out.write(
-        Html.a('$base/${t.slug}', t.title, cls: t.slug == current ? 'on' : ''),
-      );
+  /// `12s ago`, with the time in UTC in the title
+  String when(DateTime? t) {
+    if (t == null) return '';
+    Duration d = now.difference(t);
+    String rel = d.inSeconds < 5
+        ? 'just now'
+        : d.inSeconds < 60
+        ? '${d.inSeconds}s ago'
+        : d.inMinutes < 60
+        ? '${d.inMinutes}m ago'
+        : d.inHours < 24
+        ? '${d.inHours}h ago'
+        : '${d.inDays}d ago';
+    return '<time class="num" datetime="${Html.esc(t.toIso8601String())}" '
+        'title="${Html.esc(_abs(t))}">${Html.esc(rel)}</time>';
+  }
+
+  static String _abs(DateTime t) {
+    String s = t.toIso8601String();
+    return '${s.substring(0, 10)} ${s.substring(11, 19)} UTC';
+  }
+
+  static String ms(Object? v) {
+    num? n = v is num ? v : num.tryParse(_s(v));
+    if (n == null) return '';
+    String text = n >= 1000
+        ? '${(n / 1000).toStringAsFixed(2)} s'
+        : n >= 100
+        ? '${n.round()} ms'
+        : '${n.toStringAsFixed(n >= 10 ? 1 : 2)} ms';
+    return '<span class="num">${Html.esc(text)}</span>';
+  }
+
+  static String _mono(Object? v, {bool cut = true, bool wide = false}) =>
+      '<span class="path${cut ? ' cut' : ''}${wide ? ' wide' : ''}" '
+      'title="${Html.esc(v)}">${Html.esc(v)}</span>';
+
+  static String _oneLine(Object? v) =>
+      _s(v).replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  String _go(StoredEntry e, String html) =>
+      '<a class="go" href="${Html.esc(link(e))}">$html</a>';
+
+  String chipLink(EntryType type, String tag) =>
+      '<a class="chip" href="${Html.esc('$base/${type.slug}?tag=${Uri.encodeQueryComponent(tag)}')}" '
+      'title="${Html.esc(tag)}">${Html.esc(tag)}</a>';
+
+  // ---- the shell ----
+
+  static const List<(String, List<EntryType>)> groups =
+      <(String, List<EntryType>)>[
+        ('HTTP', <EntryType>[EntryType.request, EntryType.httpClient]),
+        (
+          'Data',
+          <EntryType>[
+            EntryType.query,
+            EntryType.model,
+            EntryType.cache,
+            EntryType.redis,
+          ],
+        ),
+        (
+          'Background',
+          <EntryType>[EntryType.job, EntryType.batch, EntryType.schedule],
+        ),
+        (
+          'App',
+          <EntryType>[
+            EntryType.exception,
+            EntryType.log,
+            EntryType.dump,
+            EntryType.event,
+            EntryType.gate,
+            EntryType.mail,
+            EntryType.notification,
+            EntryType.view,
+          ],
+        ),
+      ];
+
+  /// the left rail: the brand, the types with a watcher, monitoring
+  String rail(String current) {
+    StringBuffer out = StringBuffer(
+      '<a class="brand" href="${Html.esc('$base/requests')}">${Icons.logo}'
+      '<span>Telescope<small>Dox</small></span></a>',
+    );
+    for (var (String name, List<EntryType> types) in groups) {
+      List<EntryType> on = types.where(Telescope.watches).toList();
+      if (on.isEmpty) continue;
+      out.write('<nav class="navgroup"><h4>${Html.esc(name)}</h4>');
+      for (EntryType t in on) {
+        int n = counts[t.slug] ?? 0;
+        String cls =
+            'nav${t.slug == current ? ' on' : ''}${n == 0 ? ' zero' : ''}';
+        out.write(
+          '<a class="$cls" href="${Html.esc('$base/${t.slug}')}"'
+          '${t.slug == current ? ' aria-current="page"' : ''}>'
+          '${Icons.of(t)}<span>${Html.esc(t.title)}</span>'
+          '<span class="n">${n == 0 ? '' : Html.esc(_count(n))}</span></a>',
+        );
+      }
+      out.write('</nav>');
     }
     out.write(
-      Html.a(
-        '$base/monitoring',
-        'Monitoring',
-        cls: current == 'monitoring' ? 'on' : '',
-      ),
+      '<nav class="navgroup"><h4>Setup</h4>'
+      '<a class="nav${current == 'monitoring' ? ' on' : ''}" '
+      'href="${Html.esc('$base/monitoring')}">${Icons.monitor}'
+      '<span>Monitored tags</span></a></nav>',
     );
-    out.write('</nav>');
-    String back = '$base/${current.isEmpty ? 'requests' : current}';
-    out.write(
-      '<form method="post" action="${Html.esc('$base/pause')}">'
-      '<input type="hidden" name="paused" value="${paused ? 0 : 1}">'
-      '<input type="hidden" name="back" value="${Html.esc(back)}">'
-      '<button>${paused ? 'Resume recording' : 'Pause recording'}</button>'
-      '</form>'
-      '<form method="post" action="${Html.esc('$base/clear')}">'
-      '<button>Clear all entries</button></form>',
-    );
-    if (paused) out.write(Html.badge('paused', 'warn'));
     return out.toString();
   }
 
-  /// the column names and the cells of one row of [type]
-  static (List<String>, List<String> Function(StoredEntry)) _columns(
+  static String _count(int n) =>
+      n >= 10000 ? '${(n / 1000).floor()}k' : n.toString();
+
+  /// The top bar: the title, then the tools. [type] gets a tag search
+  /// and the Live switch.
+  String top(
+    String titleHtml, {
+    EntryType? type,
+    String tag = '',
+    String back = '',
+  }) {
+    StringBuffer out = StringBuffer('<h1>$titleHtml</h1><div class="tools">');
+    if (type != null) {
+      String here = '$base/${type.slug}';
+      out.write(
+        '<form class="search" method="get" action="${Html.esc(here)}" role="search">'
+        '${Icons.search}<input type="search" name="tag" value="${Html.esc(tag)}" '
+        'placeholder="Filter by tag, eg. status:500" aria-label="Filter by tag">'
+        '${live ? '<input type="hidden" name="live" value="1">' : ''}</form>',
+      );
+      String q = tag.isEmpty ? '' : 'tag=${Uri.encodeQueryComponent(tag)}';
+      String liveHref = live
+          ? '$here${q.isEmpty ? '' : '?$q'}'
+          : '$here?${q.isEmpty ? '' : '$q&'}live=1';
+      out.write(
+        '<a class="btn live${live ? ' on' : ''}" href="${Html.esc(liveHref)}" '
+        'title="${live ? 'Stop the refresh' : 'Refresh this list every 5 seconds'}">'
+        '<span class="dot"></span>${live ? 'Live' : 'Go live'}</a>',
+      );
+    }
+    String backTo = back.isEmpty ? '$base/${type?.slug ?? 'requests'}' : back;
+    out.write(
+      '<form method="post" action="${Html.esc('$base/pause')}">'
+      '<input type="hidden" name="paused" value="${paused ? 0 : 1}">'
+      '<input type="hidden" name="back" value="${Html.esc(backTo)}">'
+      '<button class="btn${paused ? ' primary' : ''}">'
+      '${paused ? '${Icons.play}Resume recording' : '${Icons.pause}Pause recording'}'
+      '</button></form>'
+      '<details class="confirm"><summary class="btn danger">${Icons.trash}Clear</summary>'
+      '<div class="pop"><p>Remove every entry of every type? This can not be undone.</p>'
+      '<form method="post" action="${Html.esc('$base/clear')}">'
+      '<button class="btn danger solid">Remove all entries</button></form></div></details>',
+    );
+    out.write('</div>');
+    return out.toString();
+  }
+
+  /// the bar that says the recording is paused
+  String get banner => paused
+      ? '<div class="paused" role="status">${Icons.pause}Recording paused'
+            '<span>No new entries are stored, in every isolate and process.</span></div>'
+      : '';
+
+  /// a whole page
+  String page({
+    required String title,
+    required String current,
+    required String top,
+    required String body,
+    int refresh = 0,
+  }) => Html.page(
+    title: title,
+    rail: rail(current),
+    top: top,
+    banner: banner,
+    body: body,
+    refresh: refresh,
+  );
+
+  // ---- lists ----
+
+  /// the columns and the row class of [type]
+  (List<Column>, String Function(StoredEntry)) columns(
     EntryType type,
     Map<String, int> families,
   ) {
+    String c(StoredEntry e, String key) => _s(e.content[key]);
+    Column time = Column(
+      'When',
+      (StoredEntry e) => when(e.createdAt),
+      cls: 'when fit r',
+    );
+    String none(StoredEntry e) => '';
     return switch (type) {
       EntryType.request => (
-        <String>['Verb', 'Path', 'Status', 'Duration'],
-        (StoredEntry e) => <String>[
-          Html.esc(e.content['method']),
-          Html.esc(_short(e.content['uri'])),
-          _status(e.content['status']),
-          '${Html.esc(e.content['duration'])} ms',
+        <Column>[
+          Column(
+            'Method',
+            (StoredEntry e) => Html.method(e.content['method']),
+            cls: 'fit',
+          ),
+          Column(
+            'Path',
+            (StoredEntry e) => _go(e, _mono(e.content['uri'], wide: true)),
+          ),
+          Column(
+            'Status',
+            (StoredEntry e) => Html.status(e.content['status']),
+            cls: 'fit',
+          ),
+          Column(
+            'Duration',
+            (StoredEntry e) => ms(e.content['duration']),
+            cls: 'fit r',
+          ),
+          time,
         ],
+        (StoredEntry e) => _statusRow(e.content['status']),
+      ),
+      EntryType.httpClient => (
+        <Column>[
+          Column(
+            'Method',
+            (StoredEntry e) => Html.method(e.content['method']),
+            cls: 'fit',
+          ),
+          Column(
+            'URL',
+            (StoredEntry e) => _go(e, _mono(e.content['url'], wide: true)),
+          ),
+          Column(
+            'Status',
+            (StoredEntry e) => Html.status(e.content['status'] ?? 'failed'),
+            cls: 'fit',
+          ),
+          Column(
+            'Duration',
+            (StoredEntry e) => ms(e.content['duration']),
+            cls: 'fit r',
+          ),
+          time,
+        ],
+        (StoredEntry e) => e.content['status'] == null
+            ? 'err'
+            : _statusRow(e.content['status']),
       ),
       EntryType.query => (
-        <String>['Query', 'Connection', 'Time'],
-        (StoredEntry e) => <String>[
-          '<code>${Html.esc(_short(e.content['sql']))}</code>',
-          Html.esc(e.content['connection']),
-          '${Html.esc(e.content['time'])} ms'
-              '${e.content['slow'] == true ? ' ${Html.badge('slow', 'bad')}' : ''}',
+        <Column>[
+          Column(
+            'Query',
+            (StoredEntry e) =>
+                _go(e, _mono(_oneLine(e.content['sql']), wide: true)),
+          ),
+          Column(
+            '',
+            (StoredEntry e) =>
+                e.content['slow'] == true ? Html.pill('slow', 'err') : '',
+            cls: 'fit',
+          ),
+          Column(
+            'Connection',
+            (StoredEntry e) =>
+                '<span class="dim">${Html.esc(c(e, 'connection'))}</span>',
+            cls: 'fit hide-sm',
+          ),
+          Column(
+            'Time',
+            (StoredEntry e) => ms(e.content['time']),
+            cls: 'fit r',
+          ),
+          time,
         ],
+        (StoredEntry e) => e.content['slow'] == true ? 'warn' : '',
       ),
       EntryType.exception => (
-        <String>['Type', 'Message', 'Happened'],
-        (StoredEntry e) => <String>[
-          Html.esc(e.content['class']),
-          Html.esc(_short(e.content['message'])),
-          '${Html.esc(families[e.familyHash] ?? 1)} times',
+        <Column>[
+          Column(
+            'Exception',
+            (StoredEntry e) =>
+                _go(e, '<strong>${Html.esc(c(e, 'class'))}</strong>'),
+            cls: 'fit',
+          ),
+          Column(
+            'Message',
+            (StoredEntry e) =>
+                '<span class="cut wide" title="${Html.esc(c(e, 'message'))}">${Html.esc(_oneLine(e.content['message']))}</span>',
+          ),
+          Column(
+            'Occurrences',
+            (StoredEntry e) =>
+                '<span class="num">${Html.esc(_times(families[e.familyHash] ?? 1))}</span>',
+            cls: 'fit r',
+          ),
+          time,
         ],
-      ),
-      EntryType.log => (
-        <String>['Level', 'Message'],
-        (StoredEntry e) => <String>[
-          Html.badge(e.content['level']),
-          Html.esc(_short(e.content['message'])),
-        ],
+        (StoredEntry e) => 'err',
       ),
       EntryType.job => (
-        <String>['Job', 'Queue', 'Status'],
-        (StoredEntry e) => <String>[
-          Html.esc(e.content['name']),
-          Html.esc(e.content['queue']),
-          _jobStatus(e.content['status']),
+        <Column>[
+          Column(
+            'Job',
+            (StoredEntry e) =>
+                _go(e, '<strong>${Html.esc(c(e, 'name'))}</strong>'),
+          ),
+          Column(
+            'Queue',
+            (StoredEntry e) =>
+                '<span class="dim">${Html.esc(c(e, 'queue'))}</span>',
+            cls: 'fit hide-sm',
+          ),
+          Column(
+            'Status',
+            (StoredEntry e) => _jobStatus(e.content['status']),
+            cls: 'fit',
+          ),
+          Column(
+            'Tries',
+            (StoredEntry e) =>
+                '<span class="num">${Html.esc(c(e, 'attempts'))}${e.content['tries'] == null ? '' : ' / ${Html.esc(c(e, 'tries'))}'}</span>',
+            cls: 'fit r',
+          ),
+          Column(
+            'Duration',
+            (StoredEntry e) => ms(e.content['duration']),
+            cls: 'fit r',
+          ),
+          time,
         ],
+        (StoredEntry e) => e.content['status'] == 'failed' ? 'err' : '',
+      ),
+      EntryType.batch => (
+        <Column>[
+          Column(
+            'Batch',
+            (StoredEntry e) => _go(
+              e,
+              '<strong>${Html.esc(c(e, 'name').isEmpty ? c(e, 'batch_id') : c(e, 'name'))}</strong>',
+            ),
+          ),
+          Column(
+            'Status',
+            (StoredEntry e) => _jobStatus(e.content['status']),
+            cls: 'fit',
+          ),
+          Column(
+            'Jobs',
+            (StoredEntry e) =>
+                '<span class="num">${Html.esc(c(e, 'total_jobs'))}</span>',
+            cls: 'fit r',
+          ),
+          Column(
+            'Failed',
+            (StoredEntry e) =>
+                '<span class="num">${Html.esc(c(e, 'failed_jobs'))}</span>',
+            cls: 'fit r',
+          ),
+          time,
+        ],
+        (StoredEntry e) => e.content['status'] == 'failed' ? 'err' : '',
+      ),
+      EntryType.schedule => (
+        <Column>[
+          Column(
+            'Task',
+            (StoredEntry e) =>
+                _go(e, '<strong>${Html.esc(c(e, 'name'))}</strong>'),
+          ),
+          Column(
+            'Cron',
+            (StoredEntry e) => '<code>${Html.esc(c(e, 'expression'))}</code>',
+            cls: 'fit hide-sm',
+          ),
+          Column(
+            'Outcome',
+            (StoredEntry e) => _jobStatus(e.content['outcome']),
+            cls: 'fit',
+          ),
+          Column(
+            'Duration',
+            (StoredEntry e) => ms(e.content['duration']),
+            cls: 'fit r',
+          ),
+          time,
+        ],
+        (StoredEntry e) => e.content['outcome'] == 'failed' ? 'err' : '',
+      ),
+      EntryType.cache => (
+        <Column>[
+          Column(
+            'Action',
+            (StoredEntry e) => _cacheAction(e.content['type']),
+            cls: 'fit',
+          ),
+          Column(
+            'Key',
+            (StoredEntry e) => _go(e, _mono(e.content['key'], wide: true)),
+          ),
+          Column(
+            'TTL',
+            (StoredEntry e) => e.content['expiration'] == null
+                ? ''
+                : '<span class="num dim">${Html.esc(c(e, 'expiration'))}s</span>',
+            cls: 'fit r hide-sm',
+          ),
+          time,
+        ],
+        none,
+      ),
+      EntryType.redis => (
+        <Column>[
+          Column(
+            'Command',
+            (StoredEntry e) => _go(e, _mono(e.content['command'], wide: true)),
+          ),
+          Column(
+            'Time',
+            (StoredEntry e) => ms(e.content['time']),
+            cls: 'fit r',
+          ),
+          time,
+        ],
+        none,
+      ),
+      EntryType.model => (
+        <Column>[
+          Column(
+            'Model',
+            (StoredEntry e) => _go(
+              e,
+              '<strong>${Html.esc(c(e, 'model'))}</strong><span class="dim"> #${Html.esc(c(e, 'key'))}</span>',
+            ),
+          ),
+          Column(
+            'Action',
+            (StoredEntry e) => _modelAction(e.content['action']),
+            cls: 'fit',
+          ),
+          time,
+        ],
+        none,
+      ),
+      EntryType.log => (
+        <Column>[
+          Column(
+            'Level',
+            (StoredEntry e) => _level(e.content['level']),
+            cls: 'fit',
+          ),
+          Column(
+            'Message',
+            (StoredEntry e) => _go(
+              e,
+              '<span class="cut wide" title="${Html.esc(c(e, 'message'))}">${Html.esc(_oneLine(e.content['message']))}</span>',
+            ),
+          ),
+          Column(
+            'Source',
+            (StoredEntry e) =>
+                '<span class="dim">${Html.esc(c(e, 'source'))}</span>',
+            cls: 'fit hide-sm',
+          ),
+          time,
+        ],
+        (StoredEntry e) => _levelRow(e.content['level']),
+      ),
+      EntryType.mail => (
+        <Column>[
+          Column(
+            'Subject',
+            (StoredEntry e) =>
+                _go(e, '<strong>${Html.esc(c(e, 'subject'))}</strong>'),
+          ),
+          Column(
+            'To',
+            (StoredEntry e) =>
+                '<span class="cut dim" title="${Html.esc(c(e, 'to'))}">${Html.esc(c(e, 'to'))}</span>',
+          ),
+          time,
+        ],
+        none,
+      ),
+      EntryType.gate => (
+        <Column>[
+          Column(
+            'Ability',
+            (StoredEntry e) => _go(e, _mono(e.content['ability'])),
+          ),
+          Column(
+            'Result',
+            (StoredEntry e) => Html.pill(
+              c(e, 'result'),
+              c(e, 'result') == 'allowed' ? 'ok' : 'warn',
+            ),
+            cls: 'fit',
+          ),
+          Column(
+            'User',
+            (StoredEntry e) =>
+                '<span class="dim num">${Html.esc(c(e, 'user'))}</span>',
+            cls: 'fit',
+          ),
+          time,
+        ],
+        none,
+      ),
+      EntryType.notification => (
+        <Column>[
+          Column(
+            'Notification',
+            (StoredEntry e) =>
+                _go(e, '<strong>${Html.esc(c(e, 'notification'))}</strong>'),
+          ),
+          Column(
+            'Channel',
+            (StoredEntry e) =>
+                '<span class="dim">${Html.esc(c(e, 'channel'))}</span>',
+            cls: 'fit',
+          ),
+          Column(
+            'To',
+            (StoredEntry e) =>
+                '<span class="dim">${Html.esc(c(e, 'notifiable'))}</span>',
+            cls: 'fit hide-sm',
+          ),
+          time,
+        ],
+        (StoredEntry e) => e.content['error'] == null ? '' : 'err',
+      ),
+      EntryType.view => (
+        <Column>[
+          Column('View', (StoredEntry e) => _go(e, _mono(e.content['name']))),
+          Column(
+            'Data',
+            (StoredEntry e) =>
+                '<span class="cut dim">${Html.esc((e.content['data'] is List ? (e.content['data'] as List<Object?>).join(', ') : ''))}</span>',
+          ),
+          time,
+        ],
+        none,
       ),
       _ => (
-        <String>['Summary'],
-        (StoredEntry e) => <String>[Html.esc(_short(_summary(e)))],
+        <Column>[
+          Column(
+            'Entry',
+            (StoredEntry e) => _go(
+              e,
+              '<span class="cut wide">${Html.esc(_oneLine(_summary(e)))}</span>',
+            ),
+          ),
+          time,
+        ],
+        none,
       ),
     };
   }
 
+  static String _times(int n) => n == 1 ? '1 time' : '$n times';
+
+  static String _statusRow(Object? status) {
+    int code = int.tryParse(_s(status)) ?? 0;
+    return code >= 500
+        ? 'err'
+        : code >= 400
+        ? 'warn'
+        : '';
+  }
+
   static String _jobStatus(Object? status) {
     String s = _s(status);
-    return Html.badge(
-      s,
-      s == 'failed'
-          ? 'bad'
-          : s == 'processed'
-          ? 'ok'
-          : 'warn',
-    );
+    String kind = switch (s) {
+      'failed' => 'err',
+      'processed' || 'ran' || 'finished' => 'ok',
+      'pending' || 'dispatched' => 'info',
+      _ => 'warn',
+    };
+    return Html.pill(s, kind);
   }
+
+  static String _cacheAction(Object? action) {
+    String a = _s(action);
+    return Html.pill(a, switch (a) {
+      'hit' => 'ok',
+      'missed' => 'warn',
+      'set' => 'info',
+      'forget' || 'flush' => 'err',
+      _ => '',
+    });
+  }
+
+  static String _modelAction(Object? action) {
+    String a = _s(action);
+    return Html.pill(a, switch (a) {
+      'created' => 'ok',
+      'updated' || 'restored' => 'info',
+      _ => 'err',
+    });
+  }
+
+  static String _level(Object? level) {
+    String l = _s(level);
+    return Html.pill(l, switch (l) {
+      'error' || 'danger' => 'err',
+      'warn' || 'warning' => 'warn',
+      'success' => 'ok',
+      'info' => 'info',
+      _ => '',
+    });
+  }
+
+  static String _levelRow(Object? level) => switch (_s(level)) {
+    'error' || 'danger' => 'err',
+    'warn' || 'warning' => 'warn',
+    _ => '',
+  };
 
   /// a line for a type with no own columns
   static String _summary(StoredEntry e) {
     for (String key in <String>[
       'summary',
       'name',
-      'command',
       'key',
       'subject',
       'ability',
@@ -148,11 +672,52 @@ class Views {
       'dump',
     ]) {
       Object? v = e.content[key];
-      if (v != null) return '$v';
+      if (v != null) return v is String ? v : Html.jsonText(v);
     }
-    return _short(e.content);
+    return Html.jsonText(e.content);
   }
 
+  /// a table of [entries]
+  String table(
+    List<StoredEntry> entries,
+    List<Column> cols,
+    String Function(StoredEntry) rowClass,
+  ) {
+    StringBuffer out = StringBuffer(
+      '<div class="scroll"><table class="t"><thead><tr>',
+    );
+    for (Column col in cols) {
+      out.write('<th class="${col.cls}">${Html.esc(col.head)}</th>');
+    }
+    out.write('</tr></thead><tbody>');
+    for (StoredEntry e in entries) {
+      out.write('<tr class="${rowClass(e)}">');
+      for (Column col in cols) {
+        out.write('<td class="${col.cls}">${col.cell(e)}</td>');
+      }
+      out.write('</tr>');
+    }
+    out.write('</tbody></table></div>');
+    return out.toString();
+  }
+
+  static String emptyText(EntryType type) => switch (type) {
+    EntryType.request =>
+      'Requests that match a route show here. Open a page of the app.',
+    EntryType.query => 'The queries of requests, jobs and tasks show here.',
+    EntryType.exception => 'Errors that Dox reports (5xx) show here.',
+    EntryType.job =>
+      'Jobs show here when they are pushed and when a worker runs them.',
+    EntryType.mail => 'Emails that dox_mailer sends show here.',
+    EntryType.cache => 'Cache calls (get, put, forget) show here.',
+    EntryType.event => 'Your own entries show here: Telescope.record(...) with a TelescopeEntry of the type event.',
+    EntryType.dump => 'Values that you give to Telescope.dump(...) show here.',
+    EntryType.schedule =>
+      'Scheduled tasks show here each time the scheduler runs one.',
+    _ => 'Entries of this type show here when the app makes them.',
+  };
+
+  /// the list page body of [type]
   String list(
     EntryType type,
     List<StoredEntry> entries, {
@@ -161,111 +726,288 @@ class Views {
     required bool hasMore,
     required Map<String, int> families,
   }) {
-    var (List<String> heads, List<String> Function(StoredEntry) cells) =
-        _columns(type, families);
-    StringBuffer out = StringBuffer()
-      ..write('<h1>${Html.esc(type.title)}</h1>')
-      ..write(
-        '<form class="bar" method="get">'
-        '<input name="tag" placeholder="Search tag" value="${Html.esc(tag)}">'
-        '<button>Search</button>'
-        '<span class="muted">The list refreshes every 5 seconds.</span>'
-        '</form>',
-      )
-      ..write('<table><tr>');
-    for (String h in heads) {
-      out.write('<th>${Html.esc(h)}</th>');
-    }
-    out.write('<th>Happened at (UTC)</th><th></th></tr>');
+    var (List<Column> cols, String Function(StoredEntry) rowClass) = columns(
+      type,
+      families,
+    );
+    StringBuffer out = StringBuffer('<section class="card">');
     if (entries.isEmpty) {
       out.write(
-        '<tr><td colspan="${heads.length + 2}" class="muted">'
-        'No entries.</td></tr>',
+        '<div class="empty"><strong>${tag.isEmpty ? 'No ${Html.esc(type.title.toLowerCase())} yet' : 'Nothing has the tag ${Html.esc(tag)}'}</strong>'
+        '${Html.esc(tag.isEmpty ? emptyText(type) : 'Try another tag, or clear the filter.')}</div>',
       );
+    } else {
+      out.write(table(entries, cols, rowClass));
     }
-    for (StoredEntry e in entries) {
-      out.write('<tr>');
-      for (String cell in cells(e)) {
-        out.write('<td>$cell</td>');
-      }
+    out.write('</section>');
+    if (page > 1 || hasMore) {
+      String q = tag.isEmpty ? '' : '&tag=${Uri.encodeQueryComponent(tag)}';
+      String here = '$base/${type.slug}';
+      String prev = page > 1 ? '$here?page=${page - 1}$q' : '#';
+      String next = hasMore ? '$here?page=${page + 1}$q' : '#';
       out.write(
-        '<td class="muted">${Html.esc(_time(e))}</td>'
-        '<td>${Html.a(link(e), 'Details')}</td></tr>',
+        '<nav class="pager" aria-label="Pages">'
+        '<a class="btn" href="${Html.esc(prev)}" aria-disabled="${page <= 1}">${Icons.back}Newer</a>'
+        '<span class="num">Page ${Html.esc(page)}</span>'
+        '<a class="btn" href="${Html.esc(next)}" aria-disabled="${!hasMore}">Older${Icons.next}</a>'
+        '</nav>',
       );
     }
-    out.write('</table><p class="bar">');
-    String q = tag.isEmpty ? '' : '&tag=${Uri.encodeQueryComponent(tag)}';
-    String here = '$base/${type.slug}';
-    if (page > 1) out.write(Html.a('$here?page=${page - 1}$q', 'Newer'));
-    if (hasMore) out.write(Html.a('$here?page=${page + 1}$q', 'Older'));
-    out.write('</p>');
     return out.toString();
   }
 
+  // ---- details ----
+
+  /// the detail page body of [entry]
   String detail(
     StoredEntry entry,
     List<StoredEntry> batch,
     List<String> tags,
     int occurrences,
   ) {
+    EntryType type = entry.type ?? EntryType.event;
     Map<String, Object?> c = entry.content;
-    StringBuffer out = StringBuffer()
-      ..write('<h1>${Html.esc(entry.type?.title)} details</h1>')
-      ..write('<table>')
-      ..write(_row('Time (UTC)', Html.esc(_time(entry))))
-      ..write(_row('Batch', '<code>${Html.esc(entry.batchId)}</code>'));
-    if (occurrences > 0) {
-      out.write(_row('Happened', '${Html.esc(occurrences)} times'));
-    }
-    if (tags.isNotEmpty) {
-      out.write(
-        _row(
-          'Tags',
-          tags
-              .map(
-                (String t) => Html.a(
-                  '$base/${entry.type?.slug}?tag=${Uri.encodeQueryComponent(t)}',
-                  t,
-                ),
-              )
-              .join(' '),
-        ),
-      );
-    }
-    List<String> blocks = <String>[];
-    for (MapEntry<String, Object?> f in c.entries) {
-      Object? v = f.value;
-      bool big =
-          v is Map ||
-          v is List ||
-          (v is String && (v.length > 120 || v.contains('\n')));
-      if (f.key == 'html') continue;
-      if (big) {
-        blocks.add(f.key);
-      } else if (f.key == 'status') {
-        out.write(_row('status', _status(v)));
-      } else {
-        out.write(_row(f.key, Html.esc(v)));
-      }
-    }
-    out.write('</table>');
-    for (String key in blocks) {
-      out.write('<h2>${Html.esc(key)}</h2>${Html.pre(c[key])}');
-    }
-    Object? html = c['html'];
-    if (html is String) {
-      // the mail runs in a sandbox with no script and no same origin:
-      // its HTML can not reach the dashboard
-      out.write(
-        '<h2>Preview</h2><iframe sandbox="" referrerpolicy="no-referrer" '
-        'srcdoc="${Html.esc(html)}"></iframe>',
-      );
-    }
+    _tags = <String>[for (String t in tags) chipLink(type, t)];
+    StringBuffer out = StringBuffer();
+    out.write(switch (type) {
+      EntryType.request => _request(entry, c),
+      EntryType.query => _query(entry, c, batch),
+      EntryType.exception => _exception(entry, c, occurrences),
+      EntryType.job => _job(entry, c),
+      EntryType.mail => _mail(entry, c),
+      EntryType.log => _log(entry, c),
+      _ => _generic(entry, c),
+    });
     out.write(_related(entry, batch));
     return out.toString();
   }
 
-  /// the other entries of the same request, job or command, by type
+  /// the tag chips of the entry on the detail page
+  List<String> _tags = const <String>[];
+
+  /// the facts every entry has
+  List<(String, String)> _common(StoredEntry e) => <(String, String)>[
+    (
+      'Happened',
+      '${when(e.createdAt)}<br><span class="dim num">${Html.esc(e.createdAt == null ? '' : _abs(e.createdAt!))}</span>',
+    ),
+    (
+      'Batch',
+      '<code title="${Html.esc(e.batchId)}">${Html.esc(e.batchId.length > 12 ? '${e.batchId.substring(0, 12)}…' : e.batchId)}</code>',
+    ),
+    ('Tags', _tags.isEmpty ? '' : '<div class="chips">${_tags.join()}</div>'),
+  ];
+
+  static String _fact(Object? v) =>
+      v == null || '$v'.isEmpty ? '' : Html.esc(v);
+
+  String _head(String lead, List<(String, String)> facts, {String msg = ''}) =>
+      '<section class="card head"><div class="lead">$lead</div>'
+      '${msg.isEmpty ? '' : '<div class="msg">$msg</div>'}'
+      '${Html.facts(facts)}</section>';
+
+  static String _code(Object? v) =>
+      v is Map || v is List ? JsonView.render(v) : _text(v);
+
+  static String _text(Object? v) {
+    if (v == null || '$v'.isEmpty) return '<p class="note">Empty.</p>';
+    if (v == '********') return '<p><span class="j-h">********</span></p>';
+    return '<pre class="code">${Html.esc(v)}</pre>';
+  }
+
+  static Map<Object?, Object?> _map(Object? v) =>
+      v is Map ? v : const <Object?, Object?>{};
+
+  String _request(StoredEntry e, Map<String, Object?> c) {
+    String head = _head(
+      '${Html.method(c['method'])}<span class="path">${Html.esc(c['uri'])}</span>${Html.status(c['status'])}',
+      <(String, String)>[
+        ('Duration', ms(c['duration'])),
+        (
+          'Route',
+          c['route'] == null ? '' : '<code>${Html.esc(c['route'])}</code>',
+        ),
+        ('Client IP', _fact(c['ip'])),
+        ('User', _fact(c['user'])),
+        (
+          'Memory',
+          c['memory'] == null
+              ? ''
+              : '<span class="num">${Html.esc(c['memory'])} MB</span>',
+        ),
+        (
+          'Isolate',
+          c['isolate'] == null
+              ? ''
+              : '<span class="num">${Html.esc(c['isolate'])}</span>${c['isolate_group'] == true ? ' <span class="dim">(own group)</span>' : ''}',
+        ),
+        ..._common(e),
+      ],
+    );
+    String tabs = Html.tabs('req', <(String, int?, String)>[
+      ('Payload', null, _code(c['payload'])),
+      (
+        'Headers',
+        _map(c['headers']).length,
+        Html.keyValues(_map(c['headers'])),
+      ),
+      ('Session', null, _code(c['session'])),
+      ('Response', null, _code(c['response'])),
+      (
+        'Response headers',
+        _map(c['response_headers']).length,
+        Html.keyValues(_map(c['response_headers'])),
+      ),
+    ]);
+    return '$head<section class="card">$tabs</section>';
+  }
+
+  String _query(
+    StoredEntry e,
+    Map<String, Object?> c,
+    List<StoredEntry> batch,
+  ) {
+    int same = batch
+        .where(
+          (StoredEntry o) =>
+              o.familyHash != null && o.familyHash == e.familyHash,
+        )
+        .length;
+    String marks =
+        '${c['slow'] == true ? Html.pill('slow', 'err') : ''}'
+        '${same > 1 ? Html.pill('duplicate: ran $same times in this batch', 'warn') : ''}';
+    Map<Object?, Object?> bindings = _map(c['bindings']);
+    return '<section class="card head">'
+        '${marks.isEmpty ? '' : '<div class="lead">$marks</div>'}'
+        '${SqlView.render(_s(c['sql']))}'
+        '${Html.facts(<(String, String)>[('Time', ms(c['time'])), ('Connection', _fact(c['connection'])), ..._common(e)])}'
+        '</section>'
+        '<section class="card sect"><h2>Bindings<span class="n">${bindings.length}</span></h2>'
+        '${Html.keyValues(bindings)}</section>';
+  }
+
+  String _exception(StoredEntry e, Map<String, Object?> c, int occurrences) {
+    String head = _head(
+      '${Html.pill('error', 'err')}<span class="path">${Html.esc(c['class'])}</span>',
+      <(String, String)>[
+        (
+          'Occurrences',
+          '<span class="num">${Html.esc(_times(occurrences < 1 ? 1 : occurrences))}</span>',
+        ),
+        ..._common(e),
+      ],
+      msg:
+          '${Html.esc(c['message'])}'
+          '${c['place'] == null ? '' : '<span class="where">at ${Html.esc(c['place'])}</span>'}',
+    );
+    return '$head<section class="card sect"><h2>Stack trace</h2>'
+        '${TraceView.render(_s(c['trace']))}</section>';
+  }
+
+  String _job(StoredEntry e, Map<String, Object?> c) {
+    String head = _head(
+      '<span>${Html.esc(c['name'])}</span>${_jobStatus(c['status'])}',
+      <(String, String)>[
+        ('Queue', _fact(c['queue'])),
+        ('Connection', _fact(c['connection'])),
+        (
+          'Try',
+          c['attempts'] == null
+              ? ''
+              : '<span class="num">${Html.esc(c['attempts'])}${c['tries'] == null ? '' : ' of ${Html.esc(c['tries'])}'}</span>',
+        ),
+        ('Duration', ms(c['duration'])),
+        (
+          'Delay',
+          c['delay'] == null
+              ? ''
+              : '<span class="num">${Html.esc(c['delay'])} s</span>',
+        ),
+        (
+          'Job id',
+          c['job_id'] == null ? '' : '<code>${Html.esc(c['job_id'])}</code>',
+        ),
+        ..._common(e),
+      ],
+    );
+    String error = c['error'] == null
+        ? ''
+        : '<section class="card sect"><h2>Error</h2>${_text(c['error'])}</section>';
+    return '$head$error<section class="card sect"><h2>Data</h2>${_code(c['data'])}</section>';
+  }
+
+  String _mail(StoredEntry e, Map<String, Object?> c) {
+    String head = _head(
+      '<span>${Html.esc(c['subject'])}</span>',
+      <(String, String)>[
+        ('From', _fact(c['from'])),
+        ('To', _fact(c['to'])),
+        ('Cc', _fact(c['cc'])),
+        ('Bcc', _fact(c['bcc'])),
+        (
+          'Message id',
+          c['message_id'] == null
+              ? ''
+              : '<code>${Html.esc(c['message_id'])}</code>',
+        ),
+        ..._common(e),
+      ],
+    );
+    Object? html = c['html'];
+    List<(String, int?, String)> tabs = <(String, int?, String)>[
+      if (html is String)
+        (
+          'Preview',
+          null,
+          // the mail runs in a sandbox with no script and no same origin:
+          // its HTML can not reach the dashboard
+          '<iframe sandbox="" class="mail" referrerpolicy="no-referrer" '
+              'title="Preview of the email" srcdoc="${Html.esc(html)}"></iframe>',
+        ),
+      if (html is String)
+        ('HTML source', null, '<div class="panel-pad">${_text(html)}</div>'),
+      ('Text', null, '<div class="panel-pad">${_text(c['text'])}</div>'),
+    ];
+    return '$head<section class="card">${Html.tabs('mail', tabs, flush: true)}</section>';
+  }
+
+  String _log(StoredEntry e, Map<String, Object?> c) {
+    String head = _head(
+      '${_level(c['level'])}<span class="dim">${Html.esc(c['source'])}</span>',
+      _common(e),
+      msg: Html.esc(c['message']),
+    );
+    return '$head<section class="card sect"><h2>Context</h2>${_code(c['context'])}</section>';
+  }
+
+  String _generic(StoredEntry e, Map<String, Object?> c) {
+    List<(String, String)> facts = <(String, String)>[];
+    List<String> blocks = <String>[];
+    for (MapEntry<String, Object?> f in c.entries) {
+      Object? v = f.value;
+      if (f.key == 'summary') continue;
+      bool big =
+          v is Map ||
+          v is List ||
+          (v is String && (v.length > 80 || v.contains('\n')));
+      if (big) {
+        blocks.add(
+          '<section class="card sect"><h2>${Html.esc(_label(f.key))}</h2>${_code(v)}</section>',
+        );
+      } else if (v != null) {
+        facts.add((_label(f.key), Html.esc(v)));
+      }
+    }
+    String lead = '<span>${Html.esc(_oneLine(_summary(e)))}</span>';
+    return '${_head(lead, <(String, String)>[...facts, ..._common(e)])}${blocks.join()}';
+  }
+
+  static String _label(String key) {
+    String s = key.replaceAll('_', ' ');
+    return s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
+  }
+
+  /// the other entries of the same request, job or task, in tabs
   String _related(StoredEntry entry, List<StoredEntry> batch) {
     List<StoredEntry> others = <StoredEntry>[
       for (StoredEntry e in batch)
@@ -278,74 +1020,91 @@ class Views {
         sqlCount[e.familyHash!] = (sqlCount[e.familyHash!] ?? 0) + 1;
       }
     }
-    StringBuffer out = StringBuffer('<h2>Related entries</h2><table>');
-    for (EntryType type in EntryType.values) {
+    List<(String, int?, String)> tabs = <(String, int?, String)>[];
+    for (EntryType type in _relatedOrder) {
       List<StoredEntry> of = <StoredEntry>[
         for (StoredEntry e in others)
           if (e.type == type) e,
       ];
       if (of.isEmpty) continue;
-      out.write(
-        '<tr><th colspan="2">${Html.esc(type.title)} '
-        '(${of.length})</th></tr>',
+      var (List<Column> cols, String Function(StoredEntry) rowClass) = columns(
+        type,
+        const <String, int>{},
       );
-      for (StoredEntry e in of) {
-        String text = switch (type) {
-          EntryType.query =>
-            '<code>${Html.esc(_short(e.content['sql']))}</code> '
-                '${Html.esc(e.content['time'])} ms'
-                '${e.content['slow'] == true ? ' ${Html.badge('slow', 'bad')}' : ''}'
-                '${(sqlCount[e.familyHash] ?? 0) > 1 ? ' ${Html.badge('duplicate', 'warn')}' : ''}',
-          EntryType.request =>
-            '${Html.esc(e.content['method'])} '
-                '${Html.esc(_short(e.content['uri']))} '
-                '${_status(e.content['status'])}',
-          EntryType.exception =>
-            '${Html.esc(e.content['class'])}: '
-                '${Html.esc(_short(e.content['message']))}',
-          EntryType.log =>
-            '${Html.badge(e.content['level'])} '
-                '${Html.esc(_short(e.content['message']))}',
-          _ => Html.esc(_short(_summary(e))),
-        };
-        out.write(
-          '<tr><td>$text</td><td>${Html.a(link(e), 'Details')}</td></tr>',
-        );
+      if (type == EntryType.query) {
+        cols = <Column>[
+          cols.first,
+          Column('', (StoredEntry e) {
+            String marks = e.content['slow'] == true
+                ? Html.pill('slow', 'err')
+                : '';
+            if ((sqlCount[e.familyHash] ?? 0) > 1) {
+              marks += Html.pill('duplicate', 'warn');
+            }
+            return marks;
+          }, cls: 'fit'),
+          ...cols.skip(2),
+        ];
       }
+      tabs.add((type.title, of.length, table(of, cols, rowClass)));
     }
-    out.write('</table>');
-    return out.toString();
+    return '<section class="card"><div class="sect" style="padding-bottom:0"><h2>Same batch'
+        '<span class="n">${others.length}</span></h2>'
+        '<p class="note" style="margin:0">What the same request, job or task did.</p></div>'
+        '${Html.tabs('rel', tabs, flush: true)}</section>';
   }
 
-  static String _row(String name, String html) =>
-      '<tr><th>${Html.esc(name)}</th><td>$html</td></tr>';
+  static const List<EntryType> _relatedOrder = <EntryType>[
+    EntryType.request,
+    EntryType.query,
+    EntryType.exception,
+    EntryType.log,
+    EntryType.model,
+    EntryType.cache,
+    EntryType.redis,
+    EntryType.job,
+    EntryType.mail,
+    EntryType.notification,
+    EntryType.gate,
+    EntryType.httpClient,
+    EntryType.view,
+    EntryType.event,
+    EntryType.dump,
+    EntryType.schedule,
+    EntryType.batch,
+  ];
+
+  // ---- monitoring ----
 
   String monitoring(Set<String> tags) {
     String action = Html.esc('$base/monitoring');
-    StringBuffer out = StringBuffer()
-      ..write('<h1>Monitoring</h1>')
-      ..write(
-        '<p class="muted">An entry with a monitored tag is always stored, '
-        'also when the filter would drop it.</p>',
-      )
-      ..write(
-        '<form class="bar" method="post" action="$action">'
-        '<input name="tag" placeholder="Tag, like Auth:1" required>'
-        '<button>Monitor</button></form><table>',
-      );
+    StringBuffer out = StringBuffer(
+      '<section class="card sect"><h2>Add a tag</h2>'
+      '<p class="note">An entry with one of these tags is always stored, also when '
+      'the filter of production drops it. Use it to follow one user (<code>Auth:12</code>), '
+      'one route or one job class.</p>'
+      '<form class="form" method="post" action="$action">'
+      '<input type="text" name="tag" placeholder="A tag, eg. Auth:12" required aria-label="Tag to monitor">'
+      '<button class="btn primary">${Icons.eye}Monitor this tag</button></form></section>'
+      '<section class="card sect"><h2>Now monitored<span class="n">${tags.length}</span></h2>',
+    );
     if (tags.isEmpty) {
-      out.write('<tr><td class="muted">No monitored tags.</td></tr>');
+      out.write('<p class="note">No tag is monitored. Add one above.</p>');
+    } else {
+      out.write('<div class="chips">');
+      for (String tag in tags.toList()..sort()) {
+        out.write(
+          '<span class="chip" title="${Html.esc(tag)}">${Html.esc(tag)}'
+          '<form method="post" action="$action">'
+          '<input type="hidden" name="tag" value="${Html.esc(tag)}">'
+          '<input type="hidden" name="action" value="remove">'
+          '<button aria-label="Stop monitoring ${Html.esc(tag)}" title="Stop monitoring">×</button>'
+          '</form></span>',
+        );
+      }
+      out.write('</div>');
     }
-    for (String tag in tags.toList()..sort()) {
-      out.write(
-        '<tr><td>${Html.esc(tag)}</td><td>'
-        '<form method="post" action="$action">'
-        '<input type="hidden" name="tag" value="${Html.esc(tag)}">'
-        '<input type="hidden" name="action" value="remove">'
-        '<button>Stop</button></form></td></tr>',
-      );
-    }
-    out.write('</table>');
+    out.write('</section>');
     return out.toString();
   }
 }

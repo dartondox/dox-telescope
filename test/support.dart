@@ -93,3 +93,6 @@ Future<List<StoredEntry>> stored(String connection, EntryType type) async {
       .list(type, perPage: 1000);
   return all.reversed.toList();
 }
+
+/// the label of a tab with its count, as the dashboard prints it
+String tabLabel(String label, int count) => '$label<b class="n">$count</b>';

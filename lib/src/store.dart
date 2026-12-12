@@ -372,4 +372,16 @@ class TelescopeStore {
             '${r['family_hash']}': int.parse('${r['total']}'),
         };
       });
+
+  /// how many entries each type has, by slug (for the dashboard menu)
+  Future<Map<String, int>> typeCounts() => _own(() async {
+    List<Map<String, dynamic>> rows = await table(TelescopeTables.entries)
+        .selectRaw('type, COUNT(*) AS total')
+        .groupBy('type')
+        .get();
+    return <String, int>{
+      for (Map<String, dynamic> r in rows)
+        '${r['type']}': int.parse('${r['total']}'),
+    };
+  });
 }
