@@ -11,6 +11,28 @@ Each entry has a batch id. The queries, logs and exceptions of a request (or of 
 
 ## Install
 
+Run these commands in the folder of your app:
+
+```bash
+dox add telescope
+dox migrate
+```
+
+`dox add telescope` adds the package and runs `dox telescope:install`. The command does these steps:
+
+- It writes `lib/config/telescope.dart` with a `TelescopeConfig`.
+- It writes `lib/providers/telescope_provider.dart` with `AppTelescopeProvider`.
+- It writes the migration of the Telescope tables, the same as `dox telescope:table`. It writes the migration only when the app has `dox_migration`. If the app does not have it, run `dox add orm` first.
+- It adds `dox_core` if the app does not have it. It adds `dox_builder` and `build_runner` as dev dependencies, and runs `build_runner`.
+
+The command does not change a file that is already there. If a class in `lib/` already extends `TelescopeProvider`, the command does not write a provider. You can run the command again.
+
+Then start the app and open `http://127.0.0.1:<APP_PORT>/telescope`.
+
+### Install manually
+
+You can also do the steps yourself:
+
 ```bash
 dart pub add dox_telescope
 dox telescope:table

@@ -30,6 +30,6 @@ dev_dependencies:
   test: ^1.33.0
 
 # The `dox` CLI finds the commands of this package here
-# (`dox telescope:table`, `telescope:prune`, `telescope:clear`).
+# (`dox telescope:install`, `telescope:table`, `telescope:prune`, `telescope:clear`).
 dox:
   commands: package:dox_telescope/commands.dart
