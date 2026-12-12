@@ -251,7 +251,7 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
    aqua), stepped for each theme; the root is neutral; slow is the
    warning status, errors the error status; events are diamonds. Every
    mark has a label and an icon, so colour is never alone. */
-.trace{--labw:340px;--pad:72px;--top:57px;padding:0}
+.trace{--labw:340px;--pad:72px;--top:57px;padding:0;scroll-margin-top:72px}
 .tr-head{display:grid;gap:var(--s3);padding:var(--s4) var(--s5);border-bottom:1px solid var(--line-soft)}
 .tr-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);min-width:0}
 .tr-title h2{font-size:var(--t-lg);margin-right:var(--s1)}
