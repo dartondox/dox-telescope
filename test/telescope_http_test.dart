@@ -159,7 +159,12 @@ void main() {
     (await client.get('/dup')).expectStatus(200);
     StoredEntry req = (await stored(c, EntryType.request)).single;
     TestResponse page = await client.get('/telescope/requests/${req.uuid}');
-    expect(RegExp('duplicate').allMatches(page.body), hasLength(2));
+    // the list of the same batch marks both runs
+    String related = page.body.substring(page.body.indexOf('Same batch'));
+    expect(RegExp('duplicate').allMatches(related), hasLength(2));
+    // the trace groups them and names the N+1
+    expect(page.body, contains('<span class="cnt">×2</span>'));
+    expect(page.body, contains('The same query ran <strong>2 times</strong>'));
   });
 
   test('concurrent requests keep their own batch', () async {
@@ -687,14 +692,25 @@ void main() {
     String body = page.body;
     expect(body, contains('id="timeline"'));
     List<RegExpMatch> rows = RegExp(
-      r'class="tl-row[^"]*" href="/telescope/([a-z-]+)/[0-9a-f]+"[^>]*>.*?'
-      r'<span class="tl-track">(?:<span class="tl-(?:bar|dia)[^"]*" style="left:([0-9.]+)%)',
+      r'class="tr-row d\d r-[0-9a-f]+[^"]*" href="#s-[0-9a-f]+"[^>]*>.*?'
+      r'<code class="op">([a-zA-Z]+)[^<]*</code>.*?'
+      r'<span class="tr-track">(?:<span class="tr-(?:bar|dia)[^"]*" style="left:([0-9.]+)%)',
     ).allMatches(body).toList();
-    List<String> types = <String>[for (RegExpMatch m in rows) m.group(1)!];
+    Map<String, String> kinds = <String, String>{
+      'GET': 'requests',
+      'SELECT': 'queries',
+      'error': 'exceptions',
+      'log': 'logs',
+    };
+    List<String> types = <String>[
+      for (RegExpMatch m in rows) kinds[m.group(1)!] ?? m.group(1)!,
+    ];
     expect(types.first, 'requests');
     expect(types.where((String t) => t == 'queries'), hasLength(2));
     expect(types, contains('exceptions'));
     expect(types, contains('logs'));
+    // each row opens its pane on this page, not the entry page
+    expect(body, contains('Open full entry'));
     // the queries come before the exception, and the offsets grow
     expect(
       types.indexOf('exceptions'),
@@ -892,7 +908,7 @@ void main() {
       expect(req.content['duration_us'], isA<int>());
       TestResponse page = await client.get('/telescope/requests/${req.uuid}');
       expect(page.body, contains('id="timeline"'));
-      expect(page.body, contains('class="tl-row root"'));
+      expect(page.body, contains('class="tr-row d0 r-'));
     });
   });
 

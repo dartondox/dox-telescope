@@ -49,13 +49,19 @@ The dashboard has one list page for each type of entry, and one page for each en
 
 The switch at the bottom of the menu sets the theme: **System**, **Light** or **Dark**. A cookie (`telescope_theme`) keeps the choice for one year. **System** uses the setting of the browser.
 
-### Timeline
+### Trace
 
-The page of a request, a job or a scheduled task shows a timeline of its batch. Each entry is one row, in the order of its start time. An entry with a duration is a bar: the request, job or task itself, queries, Redis commands and HTTP calls. An entry with no duration is a diamond: logs, exceptions, model events, cache calls, emails and the other types. A dispatched job is a diamond that links to the runs of that job.
+The page of a request, a job or a scheduled task shows a trace of its batch. Each entry is one row, in the order of its start time. An entry with a duration is a bar: the request, job or task itself, queries, Redis commands and HTTP calls. An entry with no duration is a diamond: logs, exceptions, model events, cache calls, emails and the other types.
 
-Above the rows, the timeline shows the total time and the time in queries, HTTP calls and Redis. The rest is app time. It also shows a query that ran more than one time in the batch (N+1), and the slowest entry. Move the pointer on a row to see its start and its duration. The timeline shows a maximum of 500 rows. The page of each other entry of the batch has a link to the timeline.
+The top of the trace shows the total time, the number of spans, queries and errors, and the time in queries, HTTP calls, Redis and the app. The hatched parts of the root bar are app time: no span was busy then. The trace also shows the slowest span and each query that ran more than one time (N+1).
 
-Each entry stores its start (`start_us`) and its duration (`duration_us`) in microseconds. Telescope reads the clock one time for each entry, when the entry is recorded. An entry from an older version has no start: the timeline shows it as a diamond at its record time.
+A query that ran more than one time is one row with the count, for example `SELECT posts ×6`. Click the name of this row to show or hide each run. Click its bar to see the group.
+
+Click a row to see its details in the panel next to the trace. The page stays where it is. The address of the page gets the span (`#s-<id>`), so you can share the link. Click **×** to close the panel. Click **Open full entry** to go to the page of the entry. On a small screen, the panel is below the trace.
+
+The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The tabs under the trace list all entries. The page of each other entry of the batch has a link to the trace.
+
+Each entry stores its start (`start_us`) and its duration (`duration_us`) in microseconds. Telescope reads the clock one time for each entry. An entry from an older version has no start: the trace shows it as a diamond at its record time.
 
 ### Search
 

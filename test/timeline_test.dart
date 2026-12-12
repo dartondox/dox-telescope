@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dox_telescope/dox_telescope.dart';
 import 'package:dox_telescope/src/dashboard/timeline.dart';
+import 'package:dox_telescope/src/dashboard/trace_view.dart';
 import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/telescope.dart' show timesOf;
 import 'package:test/test.dart';
@@ -141,94 +142,227 @@ void main() {
     });
   });
 
-  group('TimelineView', () {
-    const String evil = '<script>"x\'';
+  group('TraceExplorer', () {
+    const String evil = 'x"onmouseover=alert(1) <script>alert(1)</script>\'';
+    int t0 = 1000000;
 
-    test('rows in start order, root first, labels and titles escaped', () {
-      int t0 = 1000000;
-      List<StoredEntry> batch = <StoredEntry>[
-        entry(EntryType.log, <String, Object?>{
-          'level': 'info',
-          'message': evil,
-          'start_us': t0 + 5000,
-        }),
-        entry(EntryType.query, <String, Object?>{
-          'sql': 'select * from "$evil" where id = ?',
-          'start_us': t0 + 1000,
-          'duration_us': 2000,
-        }, familyHash: 'h'),
-        entry(EntryType.query, <String, Object?>{
-          'sql': 'select * from "$evil" where id = ?',
-          'start_us': t0 + 3000,
-          'duration_us': 1000,
-          'slow': true,
-        }, familyHash: 'h'),
+    StoredEntry root({String status = '200'}) =>
         entry(EntryType.request, <String, Object?>{
           'method': 'GET',
-          'uri': '/$evil',
-          'status': 500,
+          'uri': '/r',
+          'status': int.parse(status),
           'start_us': t0,
           'duration_us': 10000,
-        }),
+        });
+
+    StoredEntry query(int at, String hash, {int took = 100}) =>
+        entry(EntryType.query, <String, Object?>{
+          'sql': 'select * from posts where id = ?',
+          'start_us': t0 + at,
+          'duration_us': took,
+        }, familyHash: hash);
+
+    /// the ids of the rows, in order
+    List<String> rowIds(String html) => <String>[
+      for (RegExpMatch m in RegExp(
+        r'class="tr-row d(\d) r-([A-Za-z0-9_-]+)',
+      ).allMatches(html))
+        '${m.group(1)}:${m.group(2)}',
+    ];
+
+    test('groups the same query, at the place of the first run', () {
+      List<TimelineItem> items = <TimelineItem>[
+        for (StoredEntry e in <StoredEntry>[
+          query(100, 'a'),
+          query(200, 'b'),
+          query(300, 'a'),
+          entry(EntryType.log, <String, Object?>{'start_us': t0 + 350}),
+          query(400, 'a'),
+        ])
+          TimelineItem.of(e),
       ];
-      String html = TimelineView('/telescope').render(batch);
-      expect(html, isNot(contains('<script')));
-      expect(html, isNot(contains('"x')));
-      List<String> order = <String>[
+      List<TraceRow> rows = TraceExplorer.group(items);
+      expect(rows.map((TraceRow r) => r.items.length), <int>[3, 1, 1]);
+      expect(rows.first.totalUs, 300);
+      expect(rows[1].first.entry.familyHash, 'b');
+      expect(rows[2].first.entry.type, EntryType.log);
+    });
+
+    test('one pane for each row, with safe and unique ids', () {
+      List<StoredEntry> batch = <StoredEntry>[
+        root(),
+        query(100, 'a'),
+        query(300, 'a'),
+        query(500, 'b'),
+      ];
+      // odd and clashing ids
+      StoredEntry odd1 = StoredEntry(<String, dynamic>{
+        'sequence': 900,
+        'uuid': 'a"b<c>',
+        'batch_id': 'b',
+        'type': 'logs',
+        'content': '{"start_us":${t0 + 50}}',
+        'created_at': DateTime.utc(2026).toIso8601String(),
+      });
+      StoredEntry odd2 = StoredEntry(<String, dynamic>{
+        'sequence': 901,
+        'uuid': 'a_b_c_',
+        'batch_id': 'b',
+        'type': 'logs',
+        'content': '{"start_us":${t0 + 60}}',
+        'created_at': DateTime.utc(2026).toIso8601String(),
+      });
+      String html = TraceExplorer('/t')
+          .render(<StoredEntry>[...batch, odd1, odd2]);
+      List<String> anchors = <String>[
         for (RegExpMatch m in RegExp(
-          r'class="tl-row[^"]*" href="/telescope/([a-z-]+)/u\d+"',
+          r'class="tgt" id="s-([^"]+)"',
         ).allMatches(html))
           m.group(1)!,
       ];
-      expect(order, <String>['requests', 'queries', 'queries', 'logs']);
-      expect(html, contains('left:10.000%;width:20.000%'));
-      expect(html, contains('left:30.000%;width:10.000%'));
-      expect(html, contains('style="left:50.000%"'));
-      expect(html, contains('c-slow'));
-      expect(html, contains('N+1'));
-      expect(html, contains('ran <strong>2 times</strong>'));
-      expect(html, contains('starts at +1.00 ms, takes 2.00 ms'));
+      expect(anchors.toSet(), hasLength(anchors.length));
+      for (String id in anchors) {
+        expect(id, matches(RegExp(r'^[A-Za-z0-9_-]+$')));
+      }
+      // root, 2 logs, a group, its 2 runs, 1 query; and the close anchor
+      expect(anchors, hasLength(8));
+      expect(anchors, contains('none'));
+      expect(RegExp('class="pane"').allMatches(html), hasLength(7));
+      // each row links to its own pane
+      for (RegExpMatch m in RegExp(
+        r'class="tr-row d\d r-([A-Za-z0-9_-]+)[^"]*" href="#s-([^"]+)"',
+      ).allMatches(html)) {
+        expect(m.group(2), m.group(1));
+      }
+      expect(html, contains('id="s-a_b_c_"'));
+      expect(html, contains('id="s-a_b_c_-2"'));
+      expect(rowIds(html).first, startsWith('0:'));
+      // a selected run opens its group
+      expect(html, contains(':target) .k-g-'));
+      // the full entry stays one click away
+      expect(html, contains('Open full entry'));
+      expect(html, contains('href="#s-none"'));
+    });
+
+    test('every pane escapes every field', () {
+      Map<String, Object?> content(int at, {int? took}) => <String, Object?>{
+        for (String k in <String>[
+          'method',
+          'uri',
+          'route',
+          'sql',
+          'connection',
+          'command',
+          'url',
+          'type',
+          'key',
+          'level',
+          'message',
+          'class',
+          'name',
+          'queue',
+          'model',
+          'action',
+          'subject',
+          'ability',
+          'result',
+          'summary',
+          'notification',
+          'channel',
+          'expression',
+          'source',
+        ])
+          k: evil,
+        'status': evil,
+        'bindings': <String, Object?>{evil: evil},
+        'headers': <String, Object?>{evil: evil},
+        'response_headers': <String, Object?>{evil: evil},
+        'context': <String, Object?>{evil: evil},
+        'value': evil,
+        'data': <Object?>[evil],
+        'trace': '#0 $evil ($evil)\n#1 main (package:app/x.dart:1:2)',
+        'job_id': evil,
+        'start_us': t0 + at,
+        'duration_us': ?took,
+      };
+      List<StoredEntry> batch = <StoredEntry>[
+        entry(EntryType.request, content(0, took: 10000)),
+        for (EntryType t in EntryType.values)
+          if (t != EntryType.request)
+            entry(
+              t,
+              content(100 + t.index, took: t == EntryType.query ? 50 : null),
+            ),
+      ];
+      String html = TraceExplorer('/t', rootTags: <String>[evil]).render(batch);
+      expect(html, isNot(contains('<script')));
+      expect(html, isNot(contains('"onmouseover')));
+      expect(html, isNot(contains("'onmouseover")));
+      expect(html, contains('&lt;script&gt;'));
+    });
+
+    test('filters show the matching rows and mark the chip', () {
+      List<StoredEntry> batch = <StoredEntry>[
+        root(),
+        query(100, 'a'),
+        entry(EntryType.log, <String, Object?>{
+          'level': 'error',
+          'start_us': t0 + 200,
+        }),
+        entry(EntryType.redis, <String, Object?>{
+          'command': 'GET k',
+          'start_us': t0 + 300,
+          'duration_us': 10,
+        }),
+      ];
+      String all = TraceExplorer('/t').render(batch);
+      expect(rowIds(all), hasLength(4));
+      expect(all, contains('href="?tl=errors#timeline"'));
+      expect(all, isNot(contains('href="?tl=slow#timeline"')));
+      String queries = TraceExplorer('/t', filter: 'queries').render(batch);
+      expect(rowIds(queries), hasLength(2));
+      expect(queries, contains('class="chip on" href="?tl=queries#timeline"'));
+      String errors = TraceExplorer('/t', filter: 'errors').render(batch);
+      expect(rowIds(errors).length, 2);
+      expect(errors, contains('log error'));
+      String slow = TraceExplorer('/t', filter: 'slow').render(batch);
+      expect(slow, contains('No span of this trace matches the filter.'));
     });
 
     test('a batch of one entry says so', () {
-      String html = TimelineView('/t').render(<StoredEntry>[
-        entry(EntryType.request, <String, Object?>{'start_us': 1}),
-      ]);
-      expect(html, contains('only one entry'));
-    });
-
-    test('a long batch is cut, with a note', () {
-      List<StoredEntry> batch = <StoredEntry>[
-        entry(EntryType.request, <String, Object?>{
-          'start_us': 0,
-          'duration_us': 1000000,
-        }),
-        for (int i = 0; i < 600; i++)
-          entry(EntryType.log, <String, Object?>{'start_us': i}),
-      ];
-      String html = TimelineView('/t').render(batch);
       expect(
-        RegExp('class="tl-row').allMatches(html),
-        hasLength(TimelineView.maxRows),
+        TraceExplorer('/t').render(<StoredEntry>[root()]),
+        contains('only one entry'),
       );
-      expect(html, contains('Showing the first 500 of 601 entries'));
     });
 
-    test('a dispatched job links to its runs', () {
-      String html = TimelineView('/t').render(<StoredEntry>[
-        entry(EntryType.request, <String, Object?>{
-          'start_us': 0,
-          'duration_us': 100,
-        }),
+    test('a long trace is cut after grouping, with a note', () {
+      List<StoredEntry> batch = <StoredEntry>[
+        root(),
+        for (int i = 0; i < 600; i++)
+          entry(EntryType.log, <String, Object?>{'start_us': t0 + i}),
+      ];
+      String html = TraceExplorer('/t').render(batch);
+      expect(rowIds(html), hasLength(TraceExplorer.maxRows));
+      expect(html, contains('Showing the first 500 rows'));
+    });
+
+    test('a dispatched job links to its runs; the root shows app time', () {
+      String html = TraceExplorer('/t').render(<StoredEntry>[
+        root(),
+        query(1000, 'a', took: 1000),
         entry(EntryType.job, <String, Object?>{
           'name': 'Send',
           'status': 'pending',
           'job_id': 'j1',
-          'start_us': 50,
+          'start_us': t0 + 5000,
         }),
       ]);
       expect(html, contains('href="/t/jobs?q=job_id%3Aj1"'));
       expect(html, contains('dispatch Send'));
+      // the root has gaps before and after the query
+      expect(RegExp('class="tr-gap"').allMatches(html), hasLength(2));
+      expect(html, contains('left:0.000%;width:10.000%'));
     });
   });
 }

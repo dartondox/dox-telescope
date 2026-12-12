@@ -6,6 +6,7 @@ import 'code_views.dart';
 import 'html.dart';
 import 'icons.dart';
 import 'timeline.dart';
+import 'trace_view.dart';
 
 /// One column of a list: its head, its cell (markup) and its class.
 class Column {
@@ -27,7 +28,11 @@ class Views {
     this.live = false,
     this.theme = '',
     this.here = '',
+    this.traceFilter = '',
   }) : now = now ?? DateTime.now().toUtc();
+
+  /// the span filter of the trace (`?tl=`), one of `TraceExplorer.filters`
+  final String traceFilter;
 
   /// the theme of the cookie: `light`, `dark`, or empty for the system
   final String theme;
@@ -945,7 +950,7 @@ class Views {
       // the timeline comes right after the head card
       int head = main.indexOf('</section>') + '</section>'.length;
       main =
-          '${main.substring(0, head)}${TimelineView(base).render(batch)}'
+          '${main.substring(0, head)}${TraceExplorer(base, filter: traceFilter, rootTags: tags).render(batch)}'
           '${main.substring(head)}';
     }
     out.write(main);
@@ -1193,7 +1198,7 @@ class Views {
     String? root = _rootUuid;
     if (root == null || root == entry.uuid) return '';
     StoredEntry r = batch.firstWhere((StoredEntry e) => e.uuid == root);
-    return ' <a href="${Html.esc('$base/${r.type?.slug}/$root#timeline')}">See the timeline</a>';
+    return ' <a href="${Html.esc('$base/${r.type?.slug}/$root#timeline')}">See the trace</a>';
   }
 
   /// the root entry of the batch on the detail page, for its timeline

@@ -9,6 +9,7 @@ import '../store.dart';
 import '../telescope.dart';
 import '../telescope_config.dart';
 import 'html.dart';
+import 'trace_view.dart';
 import 'views.dart';
 
 /// The router of the dashboard. `TelescopeDashboard.register` adds it.
@@ -140,7 +141,9 @@ class TelescopeDashboard {
     if (hash != null && type == EntryType.exception) {
       occurrences = (await _store.familyCounts(<String>[hash]))[hash] ?? 0;
     }
-    Views v = await _views(req);
+    String tl = '${req.input('tl') ?? ''}';
+    bool known = TraceExplorer.filters.any(((String, String) f) => f.$1 == tl);
+    Views v = await _views(req, traceFilter: known ? tl : '');
     String here = '$base/${type.slug}';
     String title =
         '<a href="${Html.esc(here)}">${Html.esc(type.title)}</a>'
@@ -231,7 +234,11 @@ class TelescopeDashboard {
   }
 
   /// the views, with the paused state and the menu counts
-  Future<Views> _views(DoxRequest req, {bool live = false}) async {
+  Future<Views> _views(
+    DoxRequest req, {
+    bool live = false,
+    String traceFilter = '',
+  }) async {
     var (bool paused, _) = await _store.state();
     return Views(
       base,
@@ -239,6 +246,7 @@ class TelescopeDashboard {
       paused: paused,
       live: live,
       theme: theme(req.cookie(themeCookie, decrypt: false)),
+      traceFilter: traceFilter,
       here: req.uri.hasQuery
           ? '${req.uri.path}?${req.uri.query}'
           : req.uri.path,
