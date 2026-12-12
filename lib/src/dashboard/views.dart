@@ -126,7 +126,7 @@ class Views {
   String rail(String current) {
     StringBuffer out = StringBuffer(
       '<a class="brand" href="${Html.esc('$base/requests')}">${Icons.logo}'
-      '<span>Telescope<small>Dox</small></span></a>',
+      '<span>Telescope<small>Dox</small></span></a><div class="navs">',
     );
     for (var (String name, List<EntryType> types) in groups) {
       List<EntryType> on = types.where(Telescope.watches).toList();
@@ -149,7 +149,7 @@ class Views {
       '<nav class="navgroup"><h4>Setup</h4>'
       '<a class="nav${current == 'monitoring' ? ' on' : ''}" '
       'href="${Html.esc('$base/monitoring')}">${Icons.monitor}'
-      '<span>Monitored tags</span></a></nav>',
+      '<span>Monitored tags</span></a></nav></div>',
     );
     return out.toString();
   }
