@@ -62,14 +62,24 @@ class Shaper {
   /// the JSON of the last [shape]: it is stored as it is
   String json = '{}';
 
+  /// the values of the last [shape] in lower case, one a line, for the
+  /// word search: no key names, so a word matches what the entry says,
+  /// not the name of a field. Folded in Dart, so the case of every
+  /// letter folds the same on every database.
+  String searchText = '';
+
+  /// the most characters of [searchText]
+  static const int maxSearchText = 16 * 1024;
+
   /// the safe copy of [content]. Its JSON ([json]) is never longer than
   /// [maxEntryBytes] UTF-8 bytes; [used] is its real size.
   Map<String, Object?> shape(Map<String, Object?> content) {
+    JsonEncoder encoder = const JsonEncoder();
     _left = maxEntryBytes;
     rawBytes = 0;
     truncated = false;
     Map<String, Object?> out = _map(content, 0);
-    JsonEncoder encoder = const JsonEncoder();
+    searchText = valuesText(out);
     String text = encoder.convert(out);
     int size = utf8Length(text);
     if (size <= maxEntryBytes) {
@@ -90,11 +100,43 @@ class Shaper {
       if (bytes <= maxEntryBytes || room <= 0) {
         truncated = true;
         json = encoded;
+        // the page shows only the preview: so does the search
+        searchText = valuesText(cut);
         _left = maxEntryBytes - bytes;
         return cut;
       }
       room -= bytes - maxEntryBytes + 16;
     }
+  }
+
+  /// the values (not the keys) of [shaped], in lower case, one a line,
+  /// cut to [maxSearchText] characters
+  static String valuesText(Object? shaped) {
+    StringBuffer out = StringBuffer();
+    void walk(Object? v) {
+      if (out.length >= maxSearchText) return;
+      if (v is Map) {
+        for (Object? item in v.values) {
+          walk(item);
+        }
+      } else if (v is Iterable) {
+        for (Object? item in v) {
+          walk(item);
+        }
+      } else if (v != null) {
+        out
+          ..write('$v'.toLowerCase())
+          ..write('\n');
+      }
+    }
+
+    walk(shaped);
+    String text = out.toString();
+    if (text.length <= maxSearchText) return text;
+    int end = maxSearchText;
+    int last = text.codeUnitAt(end - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) end--;
+    return text.substring(0, end);
   }
 
   /// [value] alone, with the same rules (for a part of an entry)
@@ -126,7 +168,49 @@ class Shaper {
     return _text('$value');
   }
 
-  String _text(String text) {
+  /// [text] as every JSON type of the databases takes it: no NUL
+  /// (Postgres `jsonb` refuses `\u0000`) and well formed UTF-16 (Postgres
+  /// and MySQL refuse a lone surrogate). Both become U+FFFD. One pass;
+  /// the text is copied only when it has one of them.
+  ///
+  /// The rest of the JSON is safe already: the other control characters
+  /// are escaped, NaN and Infinity become text in [_value], the depth
+  /// stops at 12 (MySQL allows 100), and a map has each key once.
+  static String safeText(String text) {
+    StringBuffer? out;
+    int from = 0;
+    for (int i = 0; i < text.length; i++) {
+      int c = text.codeUnitAt(i);
+      bool bad;
+      int width = 1;
+      if (c == 0) {
+        bad = true;
+      } else if (c >= 0xD800 && c <= 0xDBFF) {
+        int next = i + 1 < text.length ? text.codeUnitAt(i + 1) : 0;
+        bad = next < 0xDC00 || next > 0xDFFF;
+        if (!bad) width = 2;
+      } else {
+        bad = c >= 0xDC00 && c <= 0xDFFF;
+      }
+      if (bad) {
+        (out ??= StringBuffer())
+          ..write(text.substring(from, i))
+          ..write('\uFFFD');
+        from = i + 1;
+      } else if (width == 2) {
+        i++;
+      }
+    }
+    if (out == null) return text;
+    out.write(text.substring(from));
+    return out.toString();
+  }
+
+  /// true when [text] needs no change of [safeText]
+  static bool isSafe(String text) => identical(safeText(text), text);
+
+  String _text(String raw) {
+    String text = safeText(raw);
     int room = _left < maxValueBytes ? _left : maxValueBytes;
     String out = cutBytes(text, room < 0 ? 0 : room);
     _left -= utf8Length(out) + 3;
@@ -144,7 +228,7 @@ class Shaper {
         break;
       }
       seen++;
-      String key = '${e.key}';
+      String key = safeText('${e.key}');
       rawBytes += 2 * key.length + 32;
       _left -= utf8Length(key) + 4;
       String lower = key.toLowerCase();

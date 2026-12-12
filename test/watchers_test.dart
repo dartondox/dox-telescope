@@ -171,11 +171,11 @@ void main() {
       '/telescope/requests/${(await stored(c, EntryType.request)).single.uuid}',
     );
     for (String title in <String>[
-      'Cache (4)',
-      'Views (1)',
-      'Gates (1)',
-      'HTTP Client (1)',
-      'Notifications (1)',
+      tabLabel('Cache', 4),
+      tabLabel('Views', 1),
+      tabLabel('Gates', 1),
+      tabLabel('HTTP Client', 1),
+      tabLabel('Notifications', 1),
     ]) {
       expect(page.body, contains(title));
     }

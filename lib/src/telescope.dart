@@ -192,6 +192,7 @@ void recordContent(
   List<String>? tags,
   String? familyHash,
   String? batchId,
+  DateTime? at,
 }) {
   Recorder? recorder = Telescope._recorder;
   TelescopeConfig? config = Telescope._config;
@@ -208,9 +209,14 @@ void recordContent(
   if (batch == null && !Dox().isWebServer) return;
   // never throws: a record must not break the request, job or task
   try {
+    // the one clock read of the entry: its end (or its time, when it
+    // has no duration). A hook that read the clock itself gives [at].
+    DateTime now = at ?? DateTime.now().toUtc();
     IncomingEntry entry = IncomingEntry(
       type,
       content,
+      createdAt: now,
+      times: timesOf(type, content, now),
       // a tag gets its stored form once, here: every compare sees it
       tags: <String>[for (String t in tags ?? const <String>[]) fitTag(t)],
       familyHash: familyHash == null ? null : fitId(familyHash),
@@ -221,6 +227,38 @@ void recordContent(
   } catch (_) {
     // dropped
   }
+}
+
+/// the content key of the duration (in milliseconds) of [type], for the
+/// types that have one. The hook records the entry at the end.
+String? durationKey(EntryType type) => switch (type) {
+  EntryType.request ||
+  EntryType.job ||
+  EntryType.schedule ||
+  EntryType.httpClient => 'duration',
+  EntryType.query || EntryType.redis => 'time',
+  _ => null,
+};
+
+/// The times of the timeline of an entry: `start_us`, the start in
+/// microseconds since the epoch (the end minus the duration, or [end]
+/// with no duration), and `duration_us` when [content] has a duration.
+/// [content] is not changed.
+Map<String, Object?> timesOf(
+  EntryType type,
+  Map<String, Object?> content,
+  DateTime end,
+) {
+  String? key = durationKey(type);
+  Object? ms = key == null ? null : content[key];
+  int endUs = end.microsecondsSinceEpoch;
+  int? durationUs = ms is num && ms >= 0 && ms.isFinite
+      ? (ms * 1000).round()
+      : null;
+  return <String, Object?>{
+    'start_us': durationUs == null ? endUs : endUs - durationUs,
+    'duration_us': ?durationUs,
+  };
 }
 
 /// the bytes of memory that one entry needs besides its JSON, about
@@ -258,6 +296,7 @@ bool prepareEntry(
   );
   Map<String, Object?> shaped = shaper.shape(raw);
   state.json = shaper.json;
+  state.searchText = shaper.searchText;
   int json = 2 * shaper.used;
   if (state.filtered) {
     state.content = const <String, Object?>{};
@@ -273,7 +312,9 @@ bool prepareEntry(
     state.content = raw;
     state.rawSize = shaper.rawBytes;
   }
-  state.size = entryOverhead + json + state.rawSize;
+  // the search text stays in memory until the write, too
+  state.size =
+      entryOverhead + json + state.rawSize + 2 * shaper.searchText.length;
   return true;
 }
 

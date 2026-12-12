@@ -163,7 +163,8 @@ void main() {
       expect(Telescope.watches(EntryType.event), isTrue);
       Telescope.runInBatch(() => Telescope.record(PaymentEntry(12, 1200)));
       List<StoredEntry> events = await stored(c, EntryType.event);
-      expect(events.single.content, <String, Object?>{
+      expect(events.single.startUs, isA<int>());
+      expect(withoutTimes(events.single.content), <String, Object?>{
         'summary': 'payment 12',
         'cents': 1200,
       });
@@ -279,9 +280,10 @@ void main() {
     // a flush would write it if the recorder still wrote
     await Telescope.flush();
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(store.written.map((IncomingEntry e) => stateOf(e).json), <String>[
-      '{"dump":"before"}',
-    ]);
+    expect(
+      store.written.map((IncomingEntry e) => jsonWithoutTimes(stateOf(e).json)),
+      <String>['{"dump":"before"}'],
+    );
     await remakeTables(c);
   });
 
@@ -324,6 +326,26 @@ void main() {
       expect(stateOf(last).json, '{"dump":"b"}');
     },
   );
+
+  test('L6: the search text counts in the memory of an entry', () async {
+    MemStore store = MemStore();
+    startTelescopeWith(testConfig(c), store);
+    Telescope.runInBatch(() => Telescope.dump('a'), batchId: 'x');
+    await Telescope.flush();
+    Telescope.runInBatch(() => Telescope.dump('z' * 8000), batchId: 'y');
+    await Telescope.flush();
+    IncomingEntry last = store.written.last;
+    String search = stateOf(last).searchText!;
+    expect(search.length, greaterThan(7000));
+    expect(
+      stateOf(last).size,
+      greaterThanOrEqualTo(
+        entryOverheadForTest +
+            2 * stateOf(last).json!.length +
+            2 * search.length,
+      ),
+    );
+  });
 
   test(
     'A10: a state read that started before a dashboard change is ignored',

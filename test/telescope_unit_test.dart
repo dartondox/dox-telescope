@@ -9,6 +9,8 @@ import 'package:dox_telescope/src/entry.dart';
 import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/recorder.dart';
 import 'package:dox_telescope/src/shaper.dart';
+import 'package:dox_telescope/src/startup_notice.dart';
+import 'package:dox_telescope/src/dashboard/dashboard.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -88,6 +90,9 @@ void main() {
       addTearDown(client.close);
       (await client.get('/telescope/requests')).expectStatus(403);
       (await client.get('/telescope/monitoring')).expectStatus(403);
+      TestResponse theme = await client.get('/telescope/theme/dark');
+      theme.expectStatus(403);
+      expect(theme.header('set-cookie'), isNull);
     },
   );
 
@@ -277,5 +282,153 @@ void main() {
     String json = jsonEncode(shaper.shape(big));
     expect(Shaper.utf8Length(json), lessThanOrEqualTo(64 * 1024));
     expect(json, contains('more fields'));
+  });
+
+  group('startup notice', () {
+    test('the address uses the server and the path of the config', () {
+      StartupNotice n = StartupNotice(
+        TelescopeConfig(
+          enabled: true,
+          path: 'tools/scope/',
+          authorize: allowAll,
+        ),
+      );
+      expect(
+        n.text('http://127.0.0.1:4555'),
+        'Telescope: http://127.0.0.1:4555/tools/scope',
+      );
+      expect(
+        StartupNotice(TelescopeConfig(enabled: true, authorize: allowAll))
+            .text('https://[::1]:8443'),
+        'Telescope: https://[::1]:8443/telescope',
+      );
+    });
+
+    test('an address that listens everywhere opens at 127.0.0.1', () {
+      Map<String, String> cases = <String, String>{
+        'http://[::]:3197': 'http://127.0.0.1:3197',
+        'http://0.0.0.0:3000': 'http://127.0.0.1:3000',
+        'https://[::]:8443': 'https://127.0.0.1:8443',
+        'http://127.0.0.1:3000': 'http://127.0.0.1:3000',
+        'http://localhost:3000': 'http://localhost:3000',
+        'http://[::1]:3000': 'http://[::1]:3000',
+        'http://192.168.1.20:3000': 'http://192.168.1.20:3000',
+        'https://10.0.0.5:443': 'https://10.0.0.5:443',
+      };
+      cases.forEach((String from, String to) {
+        expect(StartupNotice.openable(from), to, reason: from);
+      });
+      expect(
+        StartupNotice(TelescopeConfig(enabled: true, authorize: allowAll))
+            .text('http://[::]:3197'),
+        'Telescope: http://127.0.0.1:3197/telescope',
+      );
+    });
+
+    test('outside the local environments with no authorize: a hint', () {
+      expect(TelescopeConfig.isLocal, isFalse);
+      expect(
+        StartupNotice(TelescopeConfig(enabled: true)).text('http://h:1'),
+        'Telescope is on, but the dashboard needs TelescopeConfig.authorize '
+        'in this environment: http://h:1/telescope',
+      );
+    });
+
+    test('the line comes from the server hook, once; not without it', () async {
+      await remakeTables('telescope');
+      List<String> lines = <String>[];
+      void spy(LogEvent e) {
+        if ('${e.message}'.startsWith('Telescope')) lines.add('${e.message}');
+      }
+
+      Logger.listen(spy);
+      addTearDown(() => Logger.removeListener(spy));
+      // a test client starts the providers but no server: no line
+      DoxTestClient client = await DoxTestClient.start(
+        app(
+          TelescopeConfig(
+            enabled: true,
+            connection: 'telescope',
+            authorize: allowAll,
+          ),
+        ),
+      );
+      addTearDown(client.close);
+      expect(lines, isEmpty);
+      // the hook of dox_core gives the address of the server
+      StartupNotice(TelescopeConfig(enabled: true, authorize: allowAll))
+          .started(Uri.parse('http://[::]:4100'));
+      expect(lines, <String>['Telescope: http://127.0.0.1:4100/telescope']);
+    });
+
+    test('a second start of the providers adds no second callback', () async {
+      bool web = Dox().isWebServer;
+      addTearDown(() => Dox().isWebServer = web);
+      Dox().isWebServer = true;
+      int before = StartupNotice.registrations;
+      TelescopeConfig on = TelescopeConfig(enabled: true, authorize: allowAll);
+      expect(StartupNotice(on).listen(), isTrue);
+      expect(StartupNotice(on).listen(), isTrue);
+      expect(StartupNotice.registrations, before == 0 ? 1 : before);
+      expect(StartupNotice.registrations, lessThanOrEqualTo(1));
+      // the callback writes for the Telescope that runs, nothing when off
+      List<String> lines = <String>[];
+      void spy(LogEvent e) {
+        if ('${e.message}'.startsWith('Telescope')) lines.add('${e.message}');
+      }
+
+      Logger.listen(spy);
+      addTearDown(() => Logger.removeListener(spy));
+      await Telescope.stop();
+      StartupNotice.onStarted(Uri.parse('http://[::]:4100'));
+      expect(lines, isEmpty);
+    });
+
+    test('off, or no web server: it does not listen', () {
+      bool web = Dox().isWebServer;
+      addTearDown(() => Dox().isWebServer = web);
+      Dox().isWebServer = true;
+      expect(StartupNotice(TelescopeConfig(enabled: false)).listen(), isFalse);
+      Dox().isWebServer = false;
+      expect(StartupNotice(TelescopeConfig(enabled: true)).listen(), isFalse);
+    });
+  });
+
+  test('review 12: a cut entry is searched by what it shows', () {
+    Shaper shaper = Shaper(
+      hiddenFields: const <String>{},
+      maxValueBytes: 64 * 1024,
+      maxEntryBytes: 64 * 1024,
+    );
+    shaper.shape(<String, Object?>{'a': '\x01' * 12000, 'b': 'uniqueword'});
+    expect(shaper.json, contains('"truncated":true'));
+    expect(shaper.json, isNot(contains('uniqueword')));
+    expect(shaper.searchText, isNot(contains('uniqueword')));
+  });
+
+  test('review 12: back and from never leave the dashboard, also at /', () {
+    for (String base in <String>['', '/telescope']) {
+      for (String bad in <String>[
+        '$base/\\/evil.com',
+        '$base/\\evil.com',
+        '//evil.com',
+        '$base/\t/evil.com',
+        // `%5c` as the dashboard reads it: decoded
+        '$base/${Uri.decodeComponent('%5c')}/evil.com',
+      ]) {
+        String to = TelescopeDashboard.safeLocal(bad, base, 'fallback');
+        expect(
+          to == 'fallback' || !to.contains('evil'),
+          isTrue,
+          reason: '$base $bad',
+        );
+      }
+      expect(
+        TelescopeDashboard.safeLocal('$base/requests?q=a', base, 'fallback'),
+        '$base/requests?q=a',
+      );
+    }
+    expect(TelescopeDashboard.safeLocal('/\\/evil.com', '', 'f'), 'f');
+    expect(TelescopeDashboard.safeLocal('//evil', '', 'f'), 'f');
   });
 }

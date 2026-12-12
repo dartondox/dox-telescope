@@ -1,8 +1,13 @@
 import 'dart:convert';
 
-/// HTML helpers of the dashboard. Every value from an entry is
-/// attacker-controlled (a path, a header, a body, SQL): it goes through
-/// [esc] before it is printed, with no exception.
+import 'css.dart';
+
+/// HTML helpers and the small parts the pages are made of. Every value
+/// from an entry is attacker-controlled (a path, a header, a body, SQL):
+/// it goes through [esc] before it is printed, in text and in
+/// attributes, with no exception. The helpers that take text call [esc]
+/// themselves; the ones that take `html` get markup that was built from
+/// escaped parts.
 class Html {
   static const HtmlEscape _escape = HtmlEscape(
     HtmlEscapeMode(
@@ -17,78 +22,170 @@ class Html {
   /// attribute
   static String esc(Object? value) => _escape.convert('${value ?? ''}');
 
-  /// [value] as pretty JSON, escaped, in a `<pre>`
-  static String pre(Object? value) {
-    String text;
-    if (value is String) {
-      text = value;
-    } else {
-      try {
-        text = const JsonEncoder.withIndent('  ').convert(value);
-      } catch (_) {
-        text = '$value';
-      }
-    }
-    return '<pre>${esc(text)}</pre>';
-  }
-
-  /// a link, [href] built only from escaped parts
+  /// a link with [text]; [href] built only from escaped parts
   static String a(String href, Object? text, {String cls = ''}) {
     String c = cls.isEmpty ? '' : ' class="$cls"';
     return '<a href="${esc(href)}"$c>${esc(text)}</a>';
   }
 
-  /// a short badge, eg. a status or `slow`
-  static String badge(Object? text, [String kind = '']) =>
-      '<span class="badge $kind">${esc(text)}</span>';
+  /// a pill: [kind] is ok, warn, err, info or empty
+  static String pill(Object? text, [String kind = '', String extra = '']) =>
+      '<span class="${'pill $kind $extra'.trim()}">${esc(text)}</span>';
+
+  /// the pill of an HTTP status, coloured by its class
+  static String status(Object? status) {
+    int code = int.tryParse('${status ?? ''}') ?? 0;
+    String kind = code >= 500
+        ? 'err'
+        : code >= 400
+        ? 'warn'
+        : code >= 300
+        ? 'info'
+        : code > 0
+        ? 'ok'
+        : '';
+    return pill(status ?? '-', kind, 'num');
+  }
+
+  /// the pill of an HTTP method
+  static String method(Object? method) {
+    String m = '${method ?? ''}'.toUpperCase();
+    String kind = switch (m) {
+      'GET' || 'HEAD' => 'info',
+      'POST' => 'ok',
+      'PUT' || 'PATCH' => 'warn',
+      'DELETE' => 'err',
+      _ => '',
+    };
+    return pill(m, kind, 'm');
+  }
+
+  /// a definition grid of the key facts; values are markup
+  static String facts(List<(String, String)> rows) {
+    StringBuffer out = StringBuffer('<dl class="facts">');
+    for (var (String name, String html) in rows) {
+      if (html.isEmpty) continue;
+      String cls = name == 'Tags' ? ' class="all"' : '';
+      out.write('<div$cls><dt>${esc(name)}</dt><dd>$html</dd></div>');
+    }
+    out.write('</dl>');
+    return out.toString();
+  }
+
+  /// key and value lines, for headers and bindings; values are text
+  static String keyValues(Map<Object?, Object?> map) {
+    if (map.isEmpty) return '<p class="note">None.</p>';
+    StringBuffer out = StringBuffer('<dl class="kv">');
+    map.forEach((Object? k, Object? v) {
+      out.write(
+        '<div><dt>${esc(k)}</dt><dd>'
+        '${v is String && v == '********' ? '<span class="j-h">********</span>' : breakable(v is String ? v : jsonText(v))}'
+        '</dd></div>',
+      );
+    });
+    out.write('</dl>');
+    return out.toString();
+  }
+
+  /// [text] escaped, with a break chance after each `,`, `;` and `/`, so
+  /// a narrow column breaks a value there before inside a word
+  static String breakable(String text) => text.splitMapJoin(
+    RegExp('[,;/]'),
+    onMatch: (Match m) => '${esc(m[0])}<wbr>',
+    onNonMatch: esc,
+  );
+
+  static String jsonText(Object? v) {
+    try {
+      return const JsonEncoder().convert(v);
+    } catch (_) {
+      return '$v';
+    }
+  }
+
+  /// Tabs with no script: one radio input per tab. [tabs] are a label
+  /// (text), a count (or null) and the markup of the panel.
+  static String tabs(
+    String name,
+    List<(String, int?, String)> tabs, {
+    bool flush = false,
+  }) {
+    if (tabs.isEmpty) return '';
+    String id = esc(name);
+    StringBuffer inputs = StringBuffer();
+    StringBuffer bar = StringBuffer('<div class="tabbar" role="tablist">');
+    StringBuffer panels = StringBuffer('<div class="panels">');
+    for (int i = 0; i < tabs.length; i++) {
+      var (String label, int? count, String html) = tabs[i];
+      inputs.write(
+        '<input type="radio" name="$id" id="$id-$i"${i == 0 ? ' checked' : ''}>',
+      );
+      String n = count == null ? '' : '<b class="n">${esc(count)}</b>';
+      bar.write('<label for="$id-$i">${esc(label)}$n</label>');
+      panels.write('<div class="panel${flush ? ' flush' : ''}">$html</div>');
+    }
+    bar.write('</div>');
+    panels.write('</div>');
+    return '<div class="tabs">$inputs$bar$panels</div>';
+  }
+
+  /// the rules that show the checked tab, for up to [max] tabs
+  static String tabRules([int max = 20]) {
+    StringBuffer out = StringBuffer();
+    for (int k = 1; k <= max; k++) {
+      String input = '.tabs>input:nth-of-type($k)';
+      out
+        ..write(
+          '$input:checked~.tabbar label:nth-of-type($k)'
+          '{color:var(--ink);border-bottom-color:var(--accent)}',
+        )
+        ..write(
+          '$input:focus-visible~.tabbar label:nth-of-type($k)'
+          '{outline:2px solid var(--accent);outline-offset:-2px}',
+        )
+        ..write('$input:checked~.panels>.panel:nth-of-type($k){display:block}');
+    }
+    return out.toString();
+  }
+
+  static final String _css = dashboardCss.replaceFirst('TABRULES', tabRules());
 
   /// the whole page
   static String page({
     required String title,
-    required String nav,
+    required String rail,
+    required String top,
     required String body,
+    String banner = '',
     int refresh = 0,
+    String theme = '',
   }) {
     String meta = refresh > 0
         ? '<meta http-equiv="refresh" content="$refresh">'
         : '';
     return '''
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en"${theme == 'light' || theme == 'dark' ? ' data-theme="$theme"' : ''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="${theme == 'light' || theme == 'dark' ? theme : 'light dark'}">
 $meta
-<title>${esc(title)} - Telescope</title>
+<title>${esc(title)} · Telescope</title>
 <style>$_css</style>
 </head>
 <body>
-<header><strong>Telescope</strong>$nav</header>
-<main>$body</main>
+<div class="shell">
+<aside class="rail">$rail</aside>
+<div class="main">
+<header class="top">$top</header>
+$banner
+<main class="content">$body</main>
+</div>
+</div>
 </body>
 </html>
 ''';
   }
-
-  static const String _css = '''
-:root{--bg:#f7f7f9;--card:#fff;--text:#1f2328;--muted:#656d76;--line:#d8dee4;--accent:#4f46e5;--bad:#cf222e;--warn:#9a6700;--ok:#1a7f37}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--text:#e6edf3;--muted:#8d96a0;--line:#30363d;--accent:#a5b4fc;--bad:#ff7b72;--warn:#e3b341;--ok:#56d364}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-header{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:10px 18px;background:var(--card);border-bottom:1px solid var(--line)}
-header nav{display:flex;flex-wrap:wrap;gap:2px 10px}header form{display:inline;margin:0}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}a.on{font-weight:600;text-decoration:underline}
-main{padding:18px;max-width:1400px;margin:0 auto}
-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line)}
-th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
-th{color:var(--muted);font-weight:500}
-pre{background:var(--card);border:1px solid var(--line);padding:10px;overflow:auto;max-height:480px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
-code{font:12px ui-monospace,Menlo,Consolas,monospace}
-h1{font-size:20px;margin:0 0 12px}h2{font-size:16px;margin:20px 0 8px}
-.badge{display:inline-block;padding:0 6px;border-radius:9px;border:1px solid var(--line);font-size:12px}
-.bad{color:var(--bad);border-color:var(--bad)}.warn{color:var(--warn);border-color:var(--warn)}.ok{color:var(--ok);border-color:var(--ok)}
-.muted{color:var(--muted)}.bar{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
-input,button{font:inherit;padding:3px 8px;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:4px}
-button{cursor:pointer}iframe{width:100%;height:480px;border:1px solid var(--line);background:#fff}
-''';
 }

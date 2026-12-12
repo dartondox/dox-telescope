@@ -45,7 +45,45 @@ TelescopeConfig(enabled: env.telescopeEnabled)
 
 ## The dashboard
 
-The dashboard has one list page for each type of entry, and one page for each entry. A list page refreshes every 5 seconds. Each list page has a search by tag.
+The dashboard has one list page for each type of entry, and one page for each entry. Each list page has a search. The **Go live** button refreshes the list every 5 seconds. Click **Live** to stop the refresh. The pages use no script.
+
+When Telescope is on, the web server writes the address of the dashboard in its log when it starts, for example `Telescope: http://127.0.0.1:3000/telescope`.
+
+The **Back to requests** link at the top of an entry page goes back to the list that you came from, with its search, its page and its **Live** state.
+
+The switch at the bottom of the menu sets the theme: **System**, **Light** or **Dark**. A cookie (`telescope_theme`) keeps the choice for one year. **System** uses the setting of the browser.
+
+### Trace
+
+The page of a request, a job or a scheduled task shows a trace of its batch. Each entry is one row, in the order of its start time. An entry with a duration is a bar: the request, job or task itself, queries, Redis commands and HTTP calls. An entry with no duration is a diamond: logs, exceptions, model events, cache calls, emails and the other types.
+
+The top of the trace shows the total time, the number of spans, queries and errors, and the time in queries, HTTP calls, Redis and the app. The hatched parts of the root bar are app time: no span was busy then. The trace also shows the slowest span and each query that ran more than one time (N+1).
+
+A query that ran more than one time is one row with the count, for example `SELECT posts ×6`. Click the name of this row to show or hide each run. Click its bar to see the group.
+
+Click a row to see its details in the panel next to the trace. The page stays where it is, and the history of the browser does not change: the **Back** button of the browser goes back to the list. The arrow keys and the space bar also select a row. Click **×** to close the panel. Click **Open full entry** to go to the page of the entry. Use **Link to this span** to get a link that opens the page with this span. On a small screen, the panel opens at the bottom of the screen.
+
+The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The page loads a maximum of 1,000 entries of a batch, and always the request, job or task. When a batch has more entries, the trace tells you, and its totals are for the shown entries. The page of each other entry of the batch has a link to the trace.
+
+Each entry stores its start and its duration in microseconds, in the columns `start_us` and `duration_us`. Telescope reads the clock one time for each entry. An entry with no start shows as a diamond at its record time.
+
+### Search
+
+The search box finds the entries of the list page that you are on. Write one or more terms. Spaces or commas go between the terms. An entry must match all the terms.
+
+| Term | Finds |
+| --- | --- |
+| `boom` | The text in the value of a field or of a tag (`500` of the tag `status:500`). The names of the fields and of the tags do not count: `status` does not find each request. Case is ignored. |
+| `"two words"` | The two words together, as one term. In quotes, write `\"` for a quote. A `-`, a `:` or a `*` in quotes is text. |
+| `status:500` | The tag `status:500`, or the field `status` with the value. A number must be the full value. Text can be a part of the value. |
+| `status:5*` | The tag or the field that starts with `5`. |
+| `headers.accept:json` | A field in a field. |
+| `payload.items.0.id:5` | A field in an item of a list. A part with only digits is the position in the list, starting at 0. |
+| `-status:200` | The entries that do not match the term. |
+
+Some keys have a second name. On the requests page, `path` and `url` find the `uri` field. On the cache page, `action` finds the `type` field. A key that is not a field of the entry finds only tags. The search uses the stored values, so a hidden value (`********`) stays hidden. The `?` button shows examples. Click a tag, a method, a status or a route on an entry page to search for it.
+
+A word reads the first 16,000 characters of the values of an entry. The values of the tags of an entry are always part of a word search. A word ignores the case of all letters on all databases. A `key:value` term also ignores the case of all letters on Postgres and MySQL. On SQLite, it ignores the case of the letters A to Z only: there, `name:ü` does not find `Ü`.
 
 The page of a request shows its queries, logs, exceptions, cache calls, models, emails and the jobs that it dispatched. A query that runs two times in one request has the mark `duplicate`. A slow query has the mark `slow`.
 

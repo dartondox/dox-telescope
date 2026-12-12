@@ -52,7 +52,13 @@ class RequestWatcher extends Watcher {
   }
 
   /// record [req] and its answer [res]
-  void _record(DoxRequest req, DoxResponse res, Duration time, String batch) {
+  void _record(
+    DoxRequest req,
+    DoxResponse res,
+    DateTime start,
+    Duration time,
+    String batch,
+  ) {
     int status = _statusOf(res);
     Object? userId;
     try {
@@ -102,6 +108,8 @@ class RequestWatcher extends Watcher {
       },
       tags: tags,
       batchId: batch,
+      // the times of the request itself, not of this later record
+      at: start.add(time),
     );
   }
 
@@ -171,6 +179,8 @@ class TelescopeMiddleware implements IDoxNextMiddleware {
     }
     RequestWatcher? watcher = _watcher();
     String batch = newEntryId();
+    // the start of the request, before any other entry of its batch
+    DateTime start = DateTime.now().toUtc();
     Stopwatch watch = Stopwatch()..start();
     DoxResponse res;
     try {
@@ -184,7 +194,7 @@ class TelescopeMiddleware implements IDoxNextMiddleware {
     // parse of a JSON text) never delays it
     recordLater(() {
       try {
-        watcher?._record(req, res, time, batch);
+        watcher?._record(req, res, start, time, batch);
       } finally {
         Telescope.endBatch(batch);
       }
