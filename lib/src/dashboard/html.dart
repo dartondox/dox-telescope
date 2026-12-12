@@ -79,13 +79,21 @@ class Html {
     map.forEach((Object? k, Object? v) {
       out.write(
         '<div><dt>${esc(k)}</dt><dd>'
-        '${v is String && v == '********' ? '<span class="j-h">********</span>' : esc(v is String ? v : jsonText(v))}'
+        '${v is String && v == '********' ? '<span class="j-h">********</span>' : breakable(v is String ? v : jsonText(v))}'
         '</dd></div>',
       );
     });
     out.write('</dl>');
     return out.toString();
   }
+
+  /// [text] escaped, with a break chance after each `,`, `;` and `/`, so
+  /// a narrow column breaks a value there before inside a word
+  static String breakable(String text) => text.splitMapJoin(
+    RegExp('[,;/]'),
+    onMatch: (Match m) => '${esc(m[0])}<wbr>',
+    onNonMatch: esc,
+  );
 
   static String jsonText(Object? v) {
     try {

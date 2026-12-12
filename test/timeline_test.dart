@@ -266,6 +266,12 @@ void main() {
         matches(RegExp(r'<div class="tr-rows" style="--rows:\d+">')),
       );
       expect(RegExp('class="pn-in"').allMatches(html), hasLength(7));
+      // each pane: a head that stays, and a body that scrolls
+      expect(
+        RegExp('<div class="pn-in"><div class="pn-head">').allMatches(html),
+        hasLength(7),
+      );
+      expect(RegExp('<div class="pn-body">').allMatches(html), hasLength(7));
       // each row is the label of its own radio; no row is a link
       List<RegExpMatch> rows = RegExp(
         r'<label class="tr-row d\d r-([A-Za-z0-9_-]+)[^"]*" for="sel-([^"]+)"',

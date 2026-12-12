@@ -365,8 +365,19 @@ label.lnk:hover{text-decoration:underline}
    does not count, so the rows keep theirs); its inside sticks below the
    axis and scrolls */
 .tr-rows>.pane,.tr-group>.pane,.kids>.pane{grid-column:2;grid-row:2/-1}
-.pane{display:none;align-self:stretch;width:min(400px,38vw);contain:size;border-left:1px solid var(--line);background:var(--panel)}
-.pn-in{position:sticky;top:calc(var(--top) + 31px);max-height:calc(100vh - var(--top) - 31px);overflow:auto;padding:var(--s4)}
+.pane{display:none;align-self:stretch;width:min(400px,38vw);min-height:0;contain:size;overflow:clip;border-left:1px solid var(--line);background:var(--panel)}
+/* the inside sticks below the axis and never leaves the cell: at most
+   the height of the cell and of the screen; the head stays, the body
+   scrolls */
+.pn-in{position:sticky;top:calc(var(--top) + 31px);display:flex;flex-direction:column;max-height:min(100%,calc(100vh - var(--top) - 31px))}
+.pn-in>.pn-head{flex:none;margin:0;padding:var(--s4) var(--s4) var(--s3)}
+.pn-body{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:var(--s3) var(--s4) var(--s4);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.pn-body::-webkit-scrollbar{width:8px}.pn-body::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+.pn-body pre,.pn-body .frames,.pn-body .kv{max-width:100%}
+/* in the narrow pane a key stands above its value */
+.pn-body .kv{grid-template-columns:minmax(0,1fr)}
+.pn-body .kv dt{white-space:normal;overflow-wrap:break-word;padding-bottom:0;border-bottom:0}
+.pn-body .kv dd{padding-top:2px}
 /* the same rules for every row: radio, row and pane side by side */
 .sel:checked+.tr-row+.pane{display:block}
 .trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row+.pane{display:block}
@@ -425,7 +436,7 @@ label.lnk:hover{text-decoration:underline}
   .caret{left:8px}
   .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{--labw:44%}
   .pane{position:fixed;z-index:20;top:auto;left:0;right:0;bottom:0;width:auto;max-height:62vh;contain:none;overflow:auto;border-left:0;border-radius:var(--r-lg) var(--r-lg) 0 0;border-top:2px solid var(--accent);box-shadow:0 -8px 24px rgba(16,32,51,.25)}
-  .pn-in{position:static;max-height:none;overflow:visible}
+  .pn-in{position:static;max-height:62vh}
   .tr-lab .desc{display:none}
   .tr-ticks span.mid{display:none}
   .tr-head,.tr-filters,.tr-flags{padding-left:var(--s4);padding-right:var(--s4)}

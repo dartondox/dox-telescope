@@ -51,4 +51,14 @@ void main() {
     expect(all, contains('.sel:checked+.tr-row'));
     expect(all, contains('.gt:checked~.kids'));
   });
+
+  test('the pane stays in its cell; its body scrolls; keys stack in it', () {
+    String css = dashboardCss;
+    expect(css, contains('.pane{display:none;align-self:stretch;'));
+    expect(RegExp(r'\.pane\{[^}]*overflow:clip').hasMatch(css), isTrue);
+    expect(RegExp(r'\.pn-in\{[^}]*max-height:min\(100%').hasMatch(css), isTrue);
+    expect(RegExp(r'\.pn-body\{[^}]*overflow-y:auto').hasMatch(css), isTrue);
+    expect(RegExp(r'\.pn-body\{[^}]*min-height:0').hasMatch(css), isTrue);
+    expect(css, contains('.pn-body .kv{grid-template-columns:minmax(0,1fr)}'));
+  });
 }

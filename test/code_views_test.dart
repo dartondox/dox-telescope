@@ -1,4 +1,5 @@
 import 'package:dox_telescope/src/dashboard/code_views.dart';
+import 'package:dox_telescope/src/dashboard/html.dart';
 import 'package:test/test.dart';
 
 const String evil = 'x"onmouseover=alert(1) <script>alert(1)</script>\'';
@@ -178,5 +179,15 @@ void main() {
     test('an empty trace says so', () {
       expect(TraceView.render(''), contains('No stack trace'));
     });
+  });
+
+  test('a key-value list breaks a value at commas, never escaping less', () {
+    String html = Html.keyValues(<Object?, Object?>{
+      'access-control-allow-methods': 'GET,POST,PUT',
+      'evil': '<b>a;b/c</b>',
+    });
+    expect(html, contains('GET,<wbr>POST,<wbr>PUT'));
+    expect(html, contains('&lt;b&gt;a;<wbr>b/<wbr>c&lt;/<wbr>b&gt;'));
+    expect(html, isNot(contains('<b>')));
   });
 }
