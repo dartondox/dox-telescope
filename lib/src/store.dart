@@ -4,6 +4,7 @@ import 'package:dox_orm/dox_orm.dart';
 
 import 'entry.dart';
 import 'search_query.dart';
+import 'shaper.dart';
 import 'telescope.dart';
 import 'telescope_tables.dart';
 
@@ -31,7 +32,9 @@ String fitId(String id) => id.length <= idLength ? id : hashText(id);
 /// [tag] as it fits its column: no NUL (Postgres refuses it in text),
 /// cut to its length, never in the middle of a character
 String fitTag(String raw) {
-  String tag = raw.contains('\u0000') ? raw.replaceAll('\u0000', '') : raw;
+  String tag = Shaper.safeText(
+    raw.contains('\u0000') ? raw.replaceAll('\u0000', '') : raw,
+  );
   if (tag.length <= tagLength) return tag;
   int end = tagLength;
   int last = tag.codeUnitAt(end - 1);
@@ -190,7 +193,6 @@ class TelescopeStore {
   }
 
   Future<void> _insertRowsNow(List<IncomingEntry> part) async {
-    JsonEncoder encoder = const JsonEncoder();
     await table(TelescopeTables.entries).insertMany(<Map<String, dynamic>>[
       for (IncomingEntry e in part)
         <String, dynamic>{
@@ -198,9 +200,7 @@ class TelescopeStore {
           'batch_id': fitId(e.batchId),
           'family_hash': e.familyHash == null ? null : fitId(e.familyHash!),
           'type': e.type.slug,
-          'content':
-              stateOf(e).json ??
-              encoder.convert(<String, Object?>{...e.content, ...e.times}),
+          'content': stateOf(e).json ?? _safeJson(e),
           'created_at': e.createdAt.toUtc(),
         },
     ]);
@@ -212,6 +212,18 @@ class TelescopeStore {
     if (tagRows.isNotEmpty) {
       await table(TelescopeTables.tags).insertMany(tagRows);
     }
+  }
+
+  /// the JSON of an entry that the recorder did not shape (a direct
+  /// [insert]): shaped with no limit, so it is valid for every database
+  static String _safeJson(IncomingEntry e) {
+    Shaper shaper = Shaper(
+      hiddenFields: const <String>{},
+      maxValueBytes: 1 << 30,
+      maxEntryBytes: 1 << 30,
+    );
+    shaper.shape(e.content, pinned: e.times);
+    return shaper.json;
   }
 
   /// the monitored tags, and the pause switch
@@ -409,14 +421,31 @@ class TelescopeStore {
       );
     }
     List<SearchTerm> terms = search.terms;
+    // Postgres: the field terms read one `jsonb` of each row, cast once
+    // in a subquery (OFFSET 0 keeps it from being inlined)
+    List<String> pgFields = <String>[];
+    Map<String, dynamic> pgValues = <String, dynamic>{'pt': type.slug};
     for (int i = 0; i < terms.length; i++) {
       Map<String, dynamic> values = <String, dynamic>{};
-      String cond = terms[i].key == null
-          ? _wordSql(terms[i], 's$i', values)
-          : _fieldSql(type, terms[i], 's$i', values);
+      bool field = terms[i].key != null;
+      String cond = field
+          ? _fieldSql(type, terms[i], 's$i', values)
+          : _wordSql(terms[i], 's$i', values);
+      String test =
+          '(CASE WHEN $cond THEN 1 ELSE 0 END) = ${terms[i].negate ? 0 : 1}';
+      if (field && _driver == Driver.postgres) {
+        pgFields.add(test);
+        pgValues.addAll(values);
+      } else {
+        q = q.whereRaw(test, values);
+      }
+    }
+    if (pgFields.isNotEmpty) {
       q = q.whereRaw(
-        '(CASE WHEN $cond THEN 1 ELSE 0 END) = ${terms[i].negate ? 0 : 1}',
-        values,
+        'uuid IN (SELECT uuid FROM (SELECT uuid, CAST(content AS jsonb) AS j '
+        'FROM ${TelescopeTables.entries} WHERE type = @pt OFFSET 0) AS f '
+        'WHERE ${pgFields.join(' AND ')})',
+        pgValues,
       );
     }
     return q;
@@ -448,15 +477,6 @@ class TelescopeStore {
   /// a key and not an SQL NULL
   static String pgPath(List<String> segments) =>
       '{${segments.map((String s) => '"$s"').join(',')}}';
-
-  /// The regex and the replacement that turn a `\u0000` escape in the
-  /// JSON text into `�`, so `jsonb` reads a row that was stored
-  /// before NULs were replaced. The escape must follow an even run of
-  /// backslashes: in `\\u0000` (the text `\u0000`) the backslash is
-  /// escaped and nothing changes. Run twice: one pass skips a NUL right
-  /// after another.
-  static const String nulEscape = r'((?:^|[^\\])(?:\\\\)*)\\u0000';
-  static const String nulReplace = r'\1\\ufffd';
 
   /// `key:value`: the tag `key:value` (or one that starts with it, for
   /// `key:value*`), or a content field `key` (or an alias of it) that
@@ -495,14 +515,10 @@ class TelescopeStore {
       switch (_driver) {
         case Driver.postgres:
           String path = pgPath(segments);
-          String fixNul(String inner) =>
-              'regexp_replace($inner, ${bind(nulEscape)}, '
-              "${bind(nulReplace)}, 'g')";
-          String jsonb() => 'CAST(${fixNul(fixNul('content'))} AS jsonb)';
-          text = () => '${jsonb()} #>> CAST(${bind(path)} AS text[])';
+          // `j`: the content cast once, in the subquery of [_filtered]
+          text = () => 'j #>> CAST(${bind(path)} AS text[])';
           isNumber = () =>
-              'jsonb_typeof(${jsonb()} #> '
-              "CAST(${bind(path)} AS text[])) = 'number'";
+              "jsonb_typeof(j #> CAST(${bind(path)} AS text[])) = 'number'";
         case Driver.mysql:
           String path = jsonPath(segments);
           text = () => 'JSON_UNQUOTE(JSON_EXTRACT(content, ${bind(path)}))';
@@ -547,6 +563,50 @@ class TelescopeStore {
         .limit(1000)
         .get();
     return rows.map(StoredEntry.new).toList();
+  });
+
+  /// the most entries of a batch that a page loads
+  static const int batchCap = 1000;
+
+  /// The entries of the batch of [entry] for its page: the first
+  /// [cap] by sequence, plus the roots (request, job, task) and [entry]
+  /// itself, which a big batch could push past the cap (the root is
+  /// written last). And the number of entries of the whole batch.
+  Future<(List<StoredEntry>, int)> batchOf(
+    StoredEntry entry, {
+    int cap = batchCap,
+  }) => _own(() async {
+    String id = entry.batchId;
+    List<Map<String, dynamic>> first = await table(TelescopeTables.entries)
+        .where('batch_id', id)
+        .orderBy('sequence')
+        .limit(cap)
+        .get();
+    List<Map<String, dynamic>> roots = await table(TelescopeTables.entries)
+        .where('batch_id', id)
+        .whereIn('type', <String>[
+          EntryType.request.slug,
+          EntryType.job.slug,
+          EntryType.schedule.slug,
+        ])
+        .orderBy('sequence')
+        .limit(50)
+        .get();
+    Map<String, dynamic>? row = await table(TelescopeTables.entries)
+        .where('batch_id', id)
+        .selectRaw('COUNT(*) AS total')
+        .first();
+    Map<String, StoredEntry> all = <String, StoredEntry>{
+      for (Map<String, dynamic> r in <Map<String, dynamic>>[...first, ...roots])
+        '${r['uuid']}': StoredEntry(r),
+    };
+    all.putIfAbsent(entry.uuid, () => entry);
+    List<StoredEntry> out = all.values.toList()
+      ..sort(
+        (StoredEntry a, StoredEntry b) => a.sequence.compareTo(b.sequence),
+      );
+    int total = int.parse('${row?['total'] ?? out.length}');
+    return (out, total < out.length ? out.length : total);
   });
 
   /// the tags of [uuid]

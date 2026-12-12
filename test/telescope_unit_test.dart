@@ -9,6 +9,7 @@ import 'package:dox_telescope/src/entry.dart';
 import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/recorder.dart';
 import 'package:dox_telescope/src/shaper.dart';
+import 'package:dox_telescope/src/startup_notice.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -280,5 +281,44 @@ void main() {
     String json = jsonEncode(shaper.shape(big));
     expect(Shaper.utf8Length(json), lessThanOrEqualTo(64 * 1024));
     expect(json, contains('more fields'));
+  });
+
+  group('startup notice', () {
+    test('the address uses the server and the path of the config', () {
+      StartupNotice n = StartupNotice(
+        TelescopeConfig(
+          enabled: true,
+          path: 'tools/scope/',
+          authorize: allowAll,
+        ),
+      );
+      expect(
+        n.text('http://127.0.0.1:4555'),
+        'Telescope: http://127.0.0.1:4555/tools/scope',
+      );
+      expect(
+        StartupNotice(TelescopeConfig(enabled: true, authorize: allowAll))
+            .text('https://[::1]:8443'),
+        'Telescope: https://[::1]:8443/telescope',
+      );
+    });
+
+    test('outside the local environments with no authorize: a hint', () {
+      expect(TelescopeConfig.isLocal, isFalse);
+      expect(
+        StartupNotice(TelescopeConfig(enabled: true)).text('http://h:1'),
+        'Telescope is on, but the dashboard needs TelescopeConfig.authorize '
+        'in this environment: http://h:1/telescope',
+      );
+    });
+
+    test('off, or no web server: it does not listen', () {
+      bool web = Dox().isWebServer;
+      addTearDown(() => Dox().isWebServer = web);
+      Dox().isWebServer = true;
+      expect(StartupNotice(TelescopeConfig(enabled: false)).listen(), isFalse);
+      Dox().isWebServer = false;
+      expect(StartupNotice(TelescopeConfig(enabled: true)).listen(), isFalse);
+    });
   });
 }

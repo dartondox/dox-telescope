@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show ContentType, HttpStatus;
+import 'dart:io' show ContentType, HttpStatus, stderr;
 
 import 'package:dox_core/dox_core.dart';
 
@@ -9,6 +9,7 @@ import '../store.dart';
 import '../telescope.dart';
 import '../telescope_config.dart';
 import 'html.dart';
+import 'icons.dart';
 import 'trace_view.dart';
 import 'views.dart';
 
@@ -87,8 +88,10 @@ class TelescopeDashboard {
       total = filtered
           ? await _store.count(type, tag: tag, query: query)
           : null;
-    } catch (_) {
-      // a database error is never a 500 page, and never shown
+    } catch (error) {
+      // a database error is never a 500 page, and never shown; the log
+      // gets it, once a minute at most
+      _logFailure(error);
       entries = <StoredEntry>[];
       total = 0;
       failed = true;
@@ -98,7 +101,10 @@ class TelescopeDashboard {
             for (StoredEntry e in entries) ?e.familyHash,
           ])
         : const <String, int>{};
-    Views v = await _views(req, live: live);
+    String listUrl = req.uri.hasQuery
+        ? '${req.uri.path}?${req.uri.query}'
+        : req.uri.path;
+    Views v = await _views(req, live: live, from: safeLocal(listUrl, base, ''));
     String title = filtered
         ? '<a href="${Html.esc('$base/${type.slug}')}">${Html.esc(type.title)}</a>'
               '<span class="crumb">Search</span>'
@@ -134,7 +140,7 @@ class TelescopeDashboard {
     if (entry == null || type == null || type.slug != '${req.param['type']}') {
       return _notFound(req);
     }
-    List<StoredEntry> batch = await _store.batch(entry.batchId);
+    var (List<StoredEntry> batch, int batchTotal) = await _store.batchOf(entry);
     List<String> tags = await _store.tagsOf(entry.uuid);
     String? hash = entry.familyHash;
     int occurrences = 0;
@@ -143,17 +149,22 @@ class TelescopeDashboard {
     }
     String tl = '${req.input('tl') ?? ''}';
     bool known = TraceExplorer.filters.any(((String, String) f) => f.$1 == tl);
-    Views v = await _views(req, traceFilter: known ? tl : '');
+    // the list the user came from: the back link goes there
+    String from = safeLocal('${req.input('from') ?? ''}', base, '');
+    Views v = await _views(req, traceFilter: known ? tl : '', from: from);
     String here = '$base/${type.slug}';
     String title =
+        '<a class="back" href="${Html.esc(from.isEmpty ? here : from)}" '
+        'title="${Html.esc(from.isEmpty ? 'The list of ${type.title.toLowerCase()}' : 'The list you came from')}">'
+        '${Icons.back}<span>Back to ${Html.esc(type.title.toLowerCase())}</span></a>'
         '<a href="${Html.esc(here)}">${Html.esc(type.title)}</a>'
         '<span class="crumb">Details</span>';
     return _html(
       v.page(
         title: '${type.title} details',
         current: type.slug,
-        top: v.top(title, back: '$here/${entry.uuid}'),
-        body: v.detail(entry, batch, tags, occurrences),
+        top: v.top(title, back: v.here),
+        body: v.detail(entry, batch, tags, occurrences, batchTotal: batchTotal),
       ),
     );
   });
@@ -224,13 +235,38 @@ class TelescopeDashboard {
   });
 
   /// back to a dashboard page, never to another site
-  String _back(DoxRequest req) {
-    String to = '${req.input('back') ?? ''}';
-    // a control character (eg. CR LF) can not go in a header
-    bool control = to.codeUnits.any((int c) => c < 0x20 || c == 0x7f);
-    return to.startsWith('$base/') && !to.startsWith('//') && !control
+  String _back(DoxRequest req) =>
+      safeLocal('${req.input('back') ?? ''}', base, '$base/requests');
+
+  static DateTime? _lastFailureLog;
+
+  /// write [error] to stderr, at most once a minute
+  static void _logFailure(Object error) {
+    DateTime now = DateTime.now();
+    DateTime? last = _lastFailureLog;
+    if (last != null && now.difference(last) < const Duration(minutes: 1)) {
+      return;
+    }
+    _lastFailureLog = now;
+    stderr.writeln('[telescope] a dashboard list could not be loaded: $error');
+  }
+
+  /// the most characters of a `back` or `from` address
+  static const int maxLocalLength = 2048;
+
+  /// [to] when it is a page of the dashboard at [base]; else [fallback].
+  /// A control character (eg. CR LF) or a character outside ASCII can not
+  /// go in a header, and a very long address is not kept.
+  static String safeLocal(String to, String base, String fallback) {
+    // only printable ASCII: a header takes nothing else (a browser sends
+    // other characters percent-encoded)
+    bool control = to.codeUnits.any((int c) => c < 0x20 || c > 0x7e);
+    return to.startsWith('$base/') &&
+            !to.startsWith('//') &&
+            !control &&
+            to.length <= maxLocalLength
         ? to
-        : '$base/requests';
+        : fallback;
   }
 
   /// the views, with the paused state and the menu counts
@@ -238,6 +274,7 @@ class TelescopeDashboard {
     DoxRequest req, {
     bool live = false,
     String traceFilter = '',
+    String from = '',
   }) async {
     var (bool paused, _) = await _store.state();
     return Views(
@@ -247,6 +284,7 @@ class TelescopeDashboard {
       live: live,
       theme: theme(req.cookie(themeCookie, decrypt: false)),
       traceFilter: traceFilter,
+      from: from,
       here: req.uri.hasQuery
           ? '${req.uri.path}?${req.uri.query}'
           : req.uri.path,

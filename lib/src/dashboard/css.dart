@@ -103,6 +103,9 @@ h1,h2,h3{text-wrap:balance;margin:0;font-weight:640;letter-spacing:-.01em}
 .top{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);padding:var(--s3) var(--s5);background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 .top h1{font-size:var(--t-xl);margin-right:auto;display:flex;align-items:baseline;gap:var(--s2);min-width:0}
 .top h1 .sub{font-size:var(--t-sm);font-weight:500;color:var(--muted)}
+.top h1 .back{display:inline-flex;align-items:center;gap:4px;margin-right:var(--s2);padding:3px 9px 3px 6px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);font-size:var(--t-sm);font-weight:500;color:var(--ink-2);align-self:center}
+.top h1 .back:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+.top h1 .back svg{width:14px;height:14px}
 .crumb{font-size:var(--t-sm);font-weight:500;color:var(--muted)}
 .crumb a{color:var(--muted)}
 .tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
@@ -245,8 +248,9 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .form input[type=text]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 
 /* trace explorer: a waterfall and a span panel, no script. A row is a
-   link to #s-<id>; the pane after the matching anchor shows with
-   :target, and :has() opens the panel. Bars: categorical slots 1-3 of
+   label of a hidden radio; the checked radio shows its pane and :has()
+   opens the panel (no history entry). A #s-<id> deep link does the
+   same while no radio is checked. Bars: categorical slots 1-3 of
    the validated reference palette (query blue, HTTP orange, Redis
    aqua), stepped for each theme; the root is neutral; slow is the
    warning status, errors the error status; events are diamonds. Every
@@ -279,8 +283,8 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .tr-filters .chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .tr-filters .chip.on b{color:var(--accent)}
 .tr-main{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;border-top:1px solid var(--line-soft)}
-.trace:has(.tr-panel .tgt:target:not(#s-none)) .tr-main{grid-template-columns:minmax(0,1fr) minmax(340px,36%)}
-.trace:has(.tr-panel .tgt:target:not(#s-none)) .tr-wf{--labw:250px}
+.trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-main{grid-template-columns:minmax(0,1fr) minmax(340px,36%)}
+.trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{--labw:250px}
 .tr-wf{min-width:0}
 .tr-axis{position:sticky;top:var(--top);z-index:3;display:grid;grid-template-columns:var(--labw) minmax(0,1fr);background:var(--sunk);border-bottom:1px solid var(--line)}
 .tr-axis .tr-lab{font-size:var(--t-xs);font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
@@ -336,12 +340,17 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .tr-dia.bad{background:var(--err)}
 .tr-dia.old{background:var(--panel);box-shadow:inset 0 0 0 1.5px var(--muted)}
 .tr-legend .tr-dia{position:static;margin:0 3px;box-shadow:none}
-.tr-none,.tr-cut{margin:0;padding:var(--s3) var(--s5)}
+.tr-none,.tr-cut,.tr-big{margin:0;padding:var(--s3) var(--s5)}
 .tgt{position:fixed;top:0;left:0;width:0;height:0;overflow:hidden}
+.sels{position:fixed;top:0;left:0;width:1px;height:1px;overflow:hidden;opacity:0}
+label.tr-row,.grp label.tr-track,label.lnk,.pn-close{cursor:pointer}
+label.lnk{color:var(--accent)}
+label.lnk:hover{text-decoration:underline}
+.pn-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3)}
+.pn-deep{font-size:var(--t-sm)}
 .tr-panel{display:none;min-width:0}
-.trace:has(.tr-panel .tgt:target:not(#s-none)) .tr-panel{display:block;position:sticky;top:var(--top);max-height:calc(100vh - var(--top));overflow:auto;border-left:1px solid var(--line);background:var(--panel)}
+.trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-panel{display:block;position:sticky;top:var(--top);max-height:calc(100vh - var(--top));overflow:auto;border-left:1px solid var(--line);background:var(--panel)}
 .pane{display:none;padding:var(--s4)}
-.tgt:target+.pane{display:block}
 .tr-hint{display:none}
 .pn-head{display:grid;gap:var(--s2);padding-bottom:var(--s3);margin-bottom:var(--s3);border-bottom:1px solid var(--line-soft)}
 .pn-title{display:flex;align-items:flex-start;gap:var(--s2)}
@@ -393,10 +402,9 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
   .d1 .tr-guide{left:12px}
   .d2 .tr-guide::before{left:-18px}
   .caret{left:8px}
-  .trace:has(.tr-panel .tgt:target:not(#s-none)) .tr-main{grid-template-columns:minmax(0,1fr)}
-  .trace:has(.tr-panel .tgt:target:not(#s-none)) .tr-wf{--labw:44%}
-  .trace:has(.tr-panel .tgt:target:not(#s-none)) .tr-panel{position:static;max-height:none;border-left:0;border-top:2px solid var(--accent)}
-  .tgt{position:static;display:block;scroll-margin-top:8px}
+  .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-main{grid-template-columns:minmax(0,1fr)}
+  .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{--labw:44%}
+  .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-panel{position:fixed;top:auto;left:0;right:0;bottom:0;z-index:20;max-height:62vh;overflow:auto;border-left:0;border-top:2px solid var(--accent);box-shadow:0 -8px 24px rgba(16,32,51,.25)}
   .tr-lab .desc{display:none}
   .tr-ticks span.mid{display:none}
   .tr-head,.tr-filters,.tr-flags{padding-left:var(--s4);padding-right:var(--s4)}

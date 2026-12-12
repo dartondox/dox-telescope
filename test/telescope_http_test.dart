@@ -5,6 +5,7 @@ import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_core/testing.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/dashboard/html.dart';
 import 'package:dox_telescope/src/dashboard/views.dart';
 import 'package:dox_telescope/src/search_query.dart';
 import 'package:dox_telescope/src/store.dart';
@@ -19,6 +20,7 @@ class AppRouter extends Router {
     Route.get('n/{n}', one);
     Route.post('echo', echo);
     Route.get('big', big);
+    Route.get('many/{n}', many);
     Route.get('echo/{v}', echoParam);
     Route.get('log', log);
     Route.get('dup', dup);
@@ -44,6 +46,13 @@ class AppRouter extends Router {
   }
 
   Map<String, dynamic> echo(DoxRequest req) => req.all();
+
+  Future<String> many(DoxRequest req, String n) async {
+    for (int i = 0; i < int.parse(n); i++) {
+      await QueryBuilder.table('items').where('id', i).get();
+    }
+    return 'ok';
+  }
 
   /// a query, then an answer far over `maxEntryBytes`
   Future<List<Map<String, Object>>> big(DoxRequest req) async {
@@ -74,6 +83,39 @@ class _TypedEntry extends TelescopeEntry {
 
   @override
   Map<String, Object?> toJson() => map;
+}
+
+class _MapEntry extends TelescopeEntry {
+  _MapEntry(this.map);
+
+  final Map<Object?, Object?> map;
+
+  @override
+  EntryType get type => EntryType.event;
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    for (MapEntry<Object?, Object?> e in map.entries) '${e.key}': e.value,
+  };
+}
+
+Object? _deep(int n) =>
+    n == 0 ? 'bottom' : <String, Object?>{'d': _deep(n - 1)};
+
+/// no lone surrogate in [s]
+bool _wellFormed(String s) {
+  for (int i = 0; i < s.length; i++) {
+    int c = s.codeUnitAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF) {
+      if (i + 1 >= s.length) return false;
+      int d = s.codeUnitAt(i + 1);
+      if (d < 0xDC00 || d > 0xDFFF) return false;
+      i++;
+    } else if (c >= 0xDC00 && c <= 0xDFFF) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void main() {
@@ -533,7 +575,10 @@ void main() {
           await found(EntryType.request, 'method:get status:200'),
           isEmpty,
         );
-        expect(await found(EntryType.query, 'sql:"from \\"users\\""'), isEmpty);
+        // in quotes, \\" is a quote
+        expect(await found(EntryType.query, 'sql:"from \\"users\\""'), <String>[
+          sql.uuid,
+        ]);
         expect(await found(EntryType.query, 'connection:main'), <String>[
           sql.uuid,
         ]);
@@ -692,7 +737,7 @@ void main() {
     String body = page.body;
     expect(body, contains('id="timeline"'));
     List<RegExpMatch> rows = RegExp(
-      r'class="tr-row d\d r-[0-9a-f]+[^"]*" href="#s-[0-9a-f]+"[^>]*>.*?'
+      r'class="tr-row d\d r-[0-9a-f]+[^"]*" for="sel-[0-9a-f]+"[^>]*>.*?'
       r'<code class="op">([a-zA-Z]+)[^<]*</code>.*?'
       r'<span class="tr-track">(?:<span class="tr-(?:bar|dia)[^"]*" style="left:([0-9.]+)%)',
     ).allMatches(body).toList();
@@ -909,6 +954,198 @@ void main() {
       TestResponse page = await client.get('/telescope/requests/${req.uuid}');
       expect(page.body, contains('id="timeline"'));
       expect(page.body, contains('class="tr-row d0 r-'));
+    });
+  });
+
+  group('back to the list', () {
+    test('a list carries its address to the entry, which links back', () async {
+      (await client.get('/posts/7')).expectStatus(500);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      String list = '/telescope/requests?q=path:/posts&live=1&page=1';
+      TestResponse page = await client.get(list);
+      String from = Uri.encodeQueryComponent(list);
+      expect(page.body, contains('/telescope/requests/${req.uuid}?from=$from'));
+      TestResponse detail = await client.get(
+        '/telescope/requests/${req.uuid}?from=$from',
+      );
+      String back = Html.esc(list);
+      expect(detail.body, contains('<a class="back" href="$back"'));
+      expect(detail.body, contains('Back to requests'));
+      // the type name still goes to the plain list
+      expect(
+        detail.body,
+        contains('<a href="/telescope/requests">Requests</a>'),
+      );
+      // chips, the full entry and the related rows keep `from`
+      expect(
+        detail.body,
+        contains(Html.esc('?tl=queries&from=$from#timeline')),
+      );
+      expect(detail.body, contains(Html.esc('?from=$from')));
+      expect(detail.body, contains('Open full entry'));
+      StoredEntry q = (await stored(c, EntryType.query)).first;
+      expect(
+        detail.body,
+        contains(Html.esc('/telescope/queries/${q.uuid}?from=$from')),
+      );
+      // and the other entry keeps it too: its trace link and its back link
+      TestResponse qp = await client.get(
+        '/telescope/queries/${q.uuid}?from=$from',
+      );
+      expect(
+        qp.body,
+        contains(
+          Html.esc('/telescope/requests/${req.uuid}?from=$from#timeline'),
+        ),
+      );
+      expect(qp.body, contains('<a class="back" href="$back"'));
+      // selecting a span is a radio: the page has no span link that
+      // would add a history entry, only the deep link of each pane
+      expect(
+        detail.body,
+        contains('<input type="radio" class="sel" name="span"'),
+      );
+      expect(detail.body, isNot(contains('<a class="tr-row')));
+    });
+
+    test('a bad from falls back to the plain list, escaped', () async {
+      (await client.get('/n/1')).expectStatus(200);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      for (String bad in <String>[
+        'https://evil.example/telescope/requests',
+        '//evil.example/telescope/requests',
+        '/telescope/requests\r\nX:1',
+        '/telescope/requests?\u0000',
+        '/telescope/requests?q=${'a' * 3000}',
+        '/other/requests',
+        'javascript:alert(1)',
+      ]) {
+        TestResponse page = await client.get(
+          '/telescope/requests/${req.uuid}?from=${Uri.encodeQueryComponent(bad)}',
+        );
+        page.expectStatus(200);
+        expect(
+          page.body,
+          contains('<a class="back" href="/telescope/requests"'),
+          reason: bad,
+        );
+        // never a link target, and never carried on to other pages
+        expect(page.body, isNot(contains('href="https://evil')), reason: bad);
+        expect(page.body, isNot(contains('href="//evil')), reason: bad);
+        expect(page.body, isNot(contains('href="javascript:')), reason: bad);
+        expect(
+          page.body,
+          isNot(matches(RegExp(r'href="[^"]*[?&](amp;)?from='))),
+          reason: bad,
+        );
+      }
+      const String evil = '/telescope/requests?q="><script>alert(1)</script>';
+      TestResponse page = await client.get(
+        '/telescope/requests/${req.uuid}?from=${Uri.encodeQueryComponent(evil)}',
+      );
+      expect(page.body, isNot(contains('<script')));
+      expect(page.body, contains('<a class="back" href="${Html.esc(evil)}"'));
+    });
+
+    test('process memory says what it is', () async {
+      (await client.get('/n/1')).expectStatus(200);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      TestResponse page = await client.get('/telescope/requests/${req.uuid}');
+      expect(page.body, contains('<dt>Process memory</dt>'));
+      expect(page.body, contains('not of this request'));
+      expect(page.body, isNot(contains('<dt>Memory</dt>')));
+    });
+  });
+
+  group('review 9', () {
+    test('M1: text no JSON type takes never breaks a field search', () async {
+      for (String body in <String>[
+        r'{"a":"\ud800x","b":"y"}',
+        r'{"\udc00k":"v"}',
+        r'{"c":"x\udbff"}',
+        r'{"n":"nul\u0000"}',
+      ]) {
+        (await client.post(
+          '/echo',
+          body: body,
+          headers: <String, String>{'content-type': 'application/json'},
+        )).expectStatus(200);
+      }
+      // a deep value and a huge number come through too
+      Telescope.runInBatch(
+        () => Telescope.record(
+          _MapEntry(<Object?, Object?>{
+            'deep': _deep(40),
+            'nan': double.nan,
+            'inf': double.infinity,
+            1: 'one',
+            '1': 'one again',
+          }),
+        ),
+      );
+      await Telescope.flush();
+      TelescopeStore store = TelescopeStore(c);
+      expect(await store.count(EntryType.request, search: 'method:post'), 4);
+      expect(await store.count(EntryType.request, search: 'payload.b:y'), 1);
+      expect(await store.count(EntryType.event, search: 'nan:nan'), 1);
+      TestResponse page = await client.get(
+        '/telescope/requests?q=${Uri.encodeQueryComponent('method:post')}',
+      );
+      expect(page.body, isNot(contains('search failed')));
+      expect(page.body, contains('<strong>4</strong> matches'));
+      // the stored text is well formed: a lone surrogate became U+FFFD
+      for (StoredEntry e in await store.list(EntryType.request)) {
+        String text = '${e.content}';
+        expect(_wellFormed(text), isTrue, reason: text);
+      }
+    });
+
+    test('L8: a back or from address outside ASCII falls back', () async {
+      for (String back in <String>[
+        '/telescope/%C3%A9',
+        '/telescope/requests?q=%E2%9C%93x',
+      ]) {
+        TestResponse res = await client.get(
+          '/telescope/theme/dark?back=${Uri.encodeQueryComponent(Uri.decodeComponent(back))}',
+        );
+        res.expectStatus(303);
+        expect(res.header('location'), '/telescope/requests', reason: back);
+      }
+      (await client.get('/n/1')).expectStatus(200);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      TestResponse page = await client.get(
+        '/telescope/requests/${req.uuid}?from=${Uri.encodeQueryComponent('/telescope/é')}',
+      );
+      expect(page.body, contains('<a class="back" href="/telescope/requests"'));
+    });
+
+    test('M1c: a list that fails with no search says so', () {
+      String body = Views('/telescope').list(
+        EntryType.request,
+        <StoredEntry>[],
+        tag: '',
+        failed: true,
+        page: 1,
+        hasMore: false,
+        families: const <String, int>{},
+      );
+      expect(body, contains('The list could not be loaded'));
+      expect(body, isNot(contains('search failed')));
+    });
+
+    test('M2: a batch over the row cap still has its trace', () async {
+      (await client.get('/many/1100')).expectStatus(200);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      TestResponse page = await client.get('/telescope/requests/${req.uuid}');
+      expect(page.body, contains('id="timeline"'));
+      expect(page.body, contains('class="tr-row d0 r-'));
+      expect(page.body, matches(RegExp(r'of 11\d\d entries')));
+      expect(page.body, contains('totals cover the shown'));
     });
   });
 

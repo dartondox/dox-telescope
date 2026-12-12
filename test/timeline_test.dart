@@ -224,24 +224,46 @@ void main() {
       for (String id in anchors) {
         expect(id, matches(RegExp(r'^[A-Za-z0-9_-]+$')));
       }
-      // root, 2 logs, a group, its 2 runs, 1 query; and the close anchor
-      expect(anchors, hasLength(8));
-      expect(anchors, contains('none'));
-      expect(RegExp('class="pane"').allMatches(html), hasLength(7));
-      // each row links to its own pane
-      for (RegExpMatch m in RegExp(
-        r'class="tr-row d\d r-([A-Za-z0-9_-]+)[^"]*" href="#s-([^"]+)"',
-      ).allMatches(html)) {
+      // root, 2 logs, a group, its 2 runs, 1 query
+      expect(anchors, hasLength(7));
+      expect(RegExp('class="pane p-').allMatches(html), hasLength(7));
+      // one radio for each pane, in one group, plus the "none" radio
+      List<String> radios = <String>[
+        for (RegExpMatch m in RegExp(
+          r'<input type="radio" class="sel" name="span" id="sel-([^"]+)"',
+        ).allMatches(html))
+          m.group(1)!,
+      ];
+      expect(radios, hasLength(8));
+      expect(radios.first, 'none');
+      expect(radios.skip(1).toSet(), anchors.toSet());
+      expect(
+        RegExp('name="')
+            .allMatches(html.substring(html.indexOf('class="sels"')))
+            .length,
+        greaterThanOrEqualTo(8),
+      );
+      // each row is the label of its own radio; no row is a link
+      List<RegExpMatch> rows = RegExp(
+        r'<label class="tr-row d\d r-([A-Za-z0-9_-]+)[^"]*" for="sel-([^"]+)"',
+      ).allMatches(html).toList();
+      expect(rows, hasLength(6));
+      for (RegExpMatch m in rows) {
         expect(m.group(2), m.group(1));
+        expect(html, contains('class="pane p-${m.group(1)}"'));
       }
+      expect(html, isNot(contains('<a class="tr-row')));
+      expect(html, contains('<label class="pn-close" for="sel-none"'));
+      // the group bar selects the group
+      expect(html, matches(RegExp(r'<label class="tr-track" for="sel-g-')));
       expect(html, contains('id="s-a_b_c_"'));
       expect(html, contains('id="s-a_b_c_-2"'));
       expect(rowIds(html).first, startsWith('0:'));
       // a selected run opens its group
-      expect(html, contains(':target) .k-g-'));
-      // the full entry stays one click away
+      expect(html, contains(':checked) .k-g-'));
+      // the full entry stays one click away; a pane has a deep link
       expect(html, contains('Open full entry'));
-      expect(html, contains('href="#s-none"'));
+      expect(html, contains('href="#s-a_b_c_"'));
     });
 
     test('every pane escapes every field', () {
@@ -363,6 +385,85 @@ void main() {
       // the root has gaps before and after the query
       expect(RegExp('class="tr-gap"').allMatches(html), hasLength(2));
       expect(html, contains('left:0.000%;width:10.000%'));
+    });
+
+    test('L3: panes are cut, so a big trace stays a small page', () {
+      String pad = List<String>.filled(1200, 'name <> ? AND').join(' ');
+      List<StoredEntry> batch = <StoredEntry>[
+        root(),
+        for (int i = 0; i < 600; i++)
+          entry(EntryType.query, <String, Object?>{
+            'sql': 'select * from items where id = $i and $pad',
+            'bindings': <String, Object?>{
+              for (int b = 0; b < 300; b++) 'p$b': 'value $b',
+            },
+            'start_us': t0 + i,
+            'duration_us': 5,
+          }, familyHash: 'h$i'),
+      ];
+      Stopwatch w = Stopwatch()..start();
+      String html = TraceExplorer('/t').render(batch);
+      // 500 rows with a pane each, worst case (12 KB SQL, 300 bindings):
+      // about 13 KB a row
+      expect(html.length, lessThan(7 * 1024 * 1024), reason: '${html.length}');
+      expect(w.elapsedMilliseconds, lessThan(3000));
+      expect(html, contains('Cut: the SQL is longer.'));
+      expect(html, contains('Open the full entry</a> to see all of it.'));
+    });
+
+    test('L3: the runs of a group point to the SQL of the group', () {
+      String html = TraceExplorer('/t')
+          .render(<StoredEntry>[root(), query(100, 'a'), query(300, 'a')]);
+      expect(
+        RegExp('<span class="kw">SELECT</span>').allMatches(html),
+        hasLength(1),
+      );
+      expect(html, contains('The same SQL as'));
+    });
+
+    test('L5: every label selects a radio of this page', () {
+      List<StoredEntry> batch = <StoredEntry>[
+        root(),
+        for (int i = 0; i < 600; i++)
+          entry(EntryType.log, <String, Object?>{'start_us': t0 + i}),
+        // past the cap: a group and the slowest query
+        query(5000, 'g'),
+        query(5100, 'g'),
+        query(5200, 'z', took: 4000),
+      ];
+      for (String f in <String>['', 'queries', 'errors']) {
+        String html = TraceExplorer('/t', filter: f).render(batch);
+        Set<String> inputs = <String>{
+          for (RegExpMatch m in RegExp(
+            r'<input type="radio" class="sel" name="span" id="sel-([^"]+)"',
+          ).allMatches(html))
+            m.group(1)!,
+        };
+        for (RegExpMatch m in RegExp(r'for="sel-([^"]+)"').allMatches(html)) {
+          expect(inputs, contains(m.group(1)), reason: 'filter $f');
+        }
+      }
+      String all = TraceExplorer('/t').render(batch);
+      // the N+1 and the slowest flag link to the entry pages instead
+      expect(all, contains('href="/t/queries/'));
+    });
+
+    test('L6: parallel spans count once; no share is over 100%', () {
+      String html = TraceExplorer('/t').render(<StoredEntry>[
+        root(),
+        query(0, 'a', took: 8000),
+        query(0, 'b', took: 8000),
+        query(1000, 'c', took: 7000),
+      ]);
+      expect(
+        html,
+        contains('Queries <b>8.00 ms</b><span class="dim">80%</span>'),
+      );
+      expect(html, contains('23.0 ms summed, in parallel'));
+      expect(html, contains('App <b>2.00 ms</b><span class="dim">20%</span>'));
+      for (RegExpMatch m in RegExp(r'class="dim">(\d+)%').allMatches(html)) {
+        expect(int.parse(m.group(1)!), lessThanOrEqualTo(100));
+      }
     });
   });
 }

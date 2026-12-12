@@ -54,77 +54,96 @@ class SearchQuery {
   static SearchQuery parse(String? input) {
     String text = input ?? '';
     if (text.length > maxLength) text = text.substring(0, maxLength);
-    List<String> raw = <String>[];
-    StringBuffer token = StringBuffer();
-    bool quoted = false;
-    for (int i = 0; i < text.length; i++) {
-      String ch = text[i];
-      if (ch == '"') {
-        quoted = !quoted;
-        token.write(ch);
-      } else if (!quoted &&
-          (ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r')) {
-        if (token.isNotEmpty) raw.add(token.toString());
-        token.clear();
-      } else {
-        token.write(ch);
-      }
-    }
-    if (token.isNotEmpty) raw.add(token.toString());
     List<SearchTerm> terms = <SearchTerm>[];
-    for (String r in raw) {
-      SearchTerm? t = _term(r);
+    int i = 0;
+    while (i < text.length && terms.length < maxTerms) {
+      while (i < text.length && _isSeparator(text.codeUnitAt(i))) {
+        i++;
+      }
+      if (i >= text.length) break;
+      // one token: its text, where its first quoted part starts, and
+      // whether it ends in a quoted part
+      StringBuffer token = StringBuffer();
+      int? quoteAt;
+      bool endsQuoted = false;
+      while (i < text.length && !_isSeparator(text.codeUnitAt(i))) {
+        if (text[i] == '"') {
+          quoteAt ??= token.length;
+          i++;
+          while (i < text.length && text[i] != '"') {
+            // inside quotes a backslash keeps the next character
+            if (text[i] == r'\' && i + 1 < text.length) i++;
+            token.write(text[i]);
+            i++;
+          }
+          i++;
+          endsQuoted = true;
+        } else {
+          token.write(text[i]);
+          i++;
+          endsQuoted = false;
+        }
+      }
+      SearchTerm? t = _term(token.toString(), quoteAt, endsQuoted);
       if (t != null) terms.add(t);
-      if (terms.length == maxTerms) break;
     }
     return SearchQuery(terms);
   }
 
-  static SearchTerm? _term(String raw) {
-    String t = raw;
+  static bool _isSeparator(int c) =>
+      c == 0x20 || c == 0x2C || c == 0x09 || c == 0x0A || c == 0x0D;
+
+  /// a term of [token]: its quoted part ([quoteAt] on) is plain text, so
+  /// a `-`, a `:` or a `*` in it means nothing
+  static SearchTerm? _term(String token, int? quoteAt, bool endsQuoted) {
+    String t = token;
+    int? q = quoteAt;
     bool negate = false;
-    if (t.length > 1 && t.startsWith('-')) {
+    if (t.length > 1 && t.startsWith('-') && (q == null || q > 0)) {
       negate = true;
       t = t.substring(1);
+      if (q != null) q--;
     }
     int colon = t.indexOf(':');
-    if (colon > 0) {
+    if (colon > 0 && (q == null || colon < q)) {
       String key = t.substring(0, colon);
-      String value = _unquote(t.substring(colon + 1));
+      String value = t.substring(colon + 1);
+      bool quoted = q != null;
       bool prefix = false;
-      if (value.endsWith('*')) {
+      if (!endsQuoted && value.endsWith('*')) {
         prefix = true;
         value = value.substring(0, value.length - 1);
       }
       if (validKey.hasMatch(key) &&
           value.isNotEmpty &&
-          !value.startsWith('//')) {
+          (quoted || !value.startsWith('//'))) {
         return SearchTerm(value, key: key, negate: negate, prefix: prefix);
       }
     }
-    String value = _unquote(t);
-    return value.isEmpty ? null : SearchTerm(value, negate: negate);
+    return t.isEmpty ? null : SearchTerm(t, negate: negate);
   }
-
-  /// [s] without its quotes (`"a b"` is `a b`)
-  static String _unquote(String s) =>
-      s.length >= 2 && s.startsWith('"') && s.endsWith('"')
-      ? s.substring(1, s.length - 1)
-      : s.replaceAll('"', '');
 
   /// the search text of the field term `key:value`, quoted when needed
   static String field(String key, Object? value) =>
       _show(SearchTerm('$value', key: key));
 
-  /// the query as text again, for the search box
+  /// the query as text again, for the search box and the links; [parse]
+  /// gives the same terms back
   @override
   String toString() => terms.map(_show).join(' ');
 
   static String _show(SearchTerm t) {
     String v = t.value;
-    // quoted when the text would split or read as a field term
-    bool quote = v.contains(RegExp(r'[\s,:]'));
-    String value = '${quote ? '"$v"' : v}${t.prefix ? '*' : ''}';
-    return '${t.negate ? '-' : ''}${t.key == null ? '' : '${t.key}:'}$value';
+    // quoted when the text would read as something else
+    bool quote =
+        v.contains(RegExp(r'[\s,:"]')) ||
+        (t.key == null && v.startsWith('-')) ||
+        (t.key != null && v.startsWith('//')) ||
+        v.endsWith('*');
+    String value = quote
+        ? '"${v.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"'
+        : v;
+    return '${t.negate ? '-' : ''}${t.key == null ? '' : '${t.key}:'}'
+        '$value${t.prefix ? '*' : ''}';
   }
 }

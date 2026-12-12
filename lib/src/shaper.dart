@@ -133,13 +133,49 @@ class Shaper {
     return _text('$value');
   }
 
-  /// [text] with no NUL: Postgres `jsonb` refuses `\u0000`, so a NUL
-  /// is stored as U+FFFD on every database
-  static String noNul(String text) =>
-      text.contains('\u0000') ? text.replaceAll('\u0000', '\uFFFD') : text;
+  /// [text] as every JSON type of the databases takes it: no NUL
+  /// (Postgres `jsonb` refuses `\u0000`) and well formed UTF-16 (Postgres
+  /// and MySQL refuse a lone surrogate). Both become U+FFFD. One pass;
+  /// the text is copied only when it has one of them.
+  ///
+  /// The rest of the JSON is safe already: the other control characters
+  /// are escaped, NaN and Infinity become text in [_value], the depth
+  /// stops at 12 (MySQL allows 100), and a map has each key once.
+  static String safeText(String text) {
+    StringBuffer? out;
+    int from = 0;
+    for (int i = 0; i < text.length; i++) {
+      int c = text.codeUnitAt(i);
+      bool bad;
+      int width = 1;
+      if (c == 0) {
+        bad = true;
+      } else if (c >= 0xD800 && c <= 0xDBFF) {
+        int next = i + 1 < text.length ? text.codeUnitAt(i + 1) : 0;
+        bad = next < 0xDC00 || next > 0xDFFF;
+        if (!bad) width = 2;
+      } else {
+        bad = c >= 0xDC00 && c <= 0xDFFF;
+      }
+      if (bad) {
+        (out ??= StringBuffer())
+          ..write(text.substring(from, i))
+          ..write('\uFFFD');
+        from = i + 1;
+      } else if (width == 2) {
+        i++;
+      }
+    }
+    if (out == null) return text;
+    out.write(text.substring(from));
+    return out.toString();
+  }
+
+  /// true when [text] needs no change of [safeText]
+  static bool isSafe(String text) => identical(safeText(text), text);
 
   String _text(String raw) {
-    String text = noNul(raw);
+    String text = safeText(raw);
     int room = _left < maxValueBytes ? _left : maxValueBytes;
     String out = cutBytes(text, room < 0 ? 0 : room);
     _left -= utf8Length(out) + 3;
@@ -157,7 +193,7 @@ class Shaper {
         break;
       }
       seen++;
-      String key = noNul('${e.key}');
+      String key = safeText('${e.key}');
       rawBytes += 2 * key.length + 32;
       _left -= utf8Length(key) + 4;
       String lower = key.toLowerCase();

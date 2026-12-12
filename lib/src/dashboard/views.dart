@@ -29,7 +29,15 @@ class Views {
     this.theme = '',
     this.here = '',
     this.traceFilter = '',
+    this.from = '',
   }) : now = now ?? DateTime.now().toUtc();
+
+  /// the list address that the links of this page carry (`?from=`): on a
+  /// list page the list itself, on a detail page the list it came from
+  final String from;
+
+  String get _fromQuery =>
+      from.isEmpty ? '' : '?from=${Uri.encodeQueryComponent(from)}';
 
   /// the span filter of the trace (`?tl=`), one of `TraceExplorer.filters`
   final String traceFilter;
@@ -55,7 +63,7 @@ class Views {
 
   static String _s(Object? v) => v == null ? '' : '$v';
 
-  String link(StoredEntry e) => '$base/${e.type?.slug}/${e.uuid}';
+  String link(StoredEntry e) => '$base/${e.type?.slug}/${e.uuid}$_fromQuery';
 
   /// `12s ago`, with the time in UTC in the title
   String when(DateTime? t) {
@@ -883,8 +891,11 @@ class Views {
     out.write('<section class="card">');
     if (failed) {
       out.write(
-        '<div class="empty"><strong>The search failed</strong>'
-        'The database could not run it. Try other terms.</div>',
+        filtered
+            ? '<div class="empty"><strong>The search failed</strong>'
+                  'The database could not run it. Try other terms.</div>'
+            : '<div class="empty"><strong>The list could not be loaded</strong>'
+                  'The database gave an error. The log of the app has it.</div>',
       );
     } else if (entries.isEmpty) {
       String what = <String>[
@@ -927,8 +938,9 @@ class Views {
     StoredEntry entry,
     List<StoredEntry> batch,
     List<String> tags,
-    int occurrences,
-  ) {
+    int occurrences, {
+    int? batchTotal,
+  }) {
     EntryType type = entry.type ?? EntryType.event;
     Map<String, Object?> c = entry.content;
     _tags = <String>[for (String t in tags) chipLink(type, t)];
@@ -950,7 +962,7 @@ class Views {
       // the timeline comes right after the head card
       int head = main.indexOf('</section>') + '</section>'.length;
       main =
-          '${main.substring(0, head)}${TraceExplorer(base, filter: traceFilter, rootTags: tags).render(batch)}'
+          '${main.substring(0, head)}${TraceExplorer(base, filter: traceFilter, rootTags: tags, from: from, batchTotal: batchTotal).render(batch)}'
           '${main.substring(head)}';
     }
     out.write(main);
@@ -1015,10 +1027,11 @@ class Views {
         ('Client IP', _fact(c['ip'])),
         ('User', _fact(c['user'])),
         (
-          'Memory',
+          'Process memory',
           c['memory'] == null
               ? ''
-              : '<span class="num">${Html.esc(c['memory'])} MB</span>',
+              : '<span class="num" title="The memory of the whole app process when the request ended, not of this request">'
+                    '${Html.esc(c['memory'])} MB</span>',
         ),
         (
           'Isolate',
@@ -1198,7 +1211,7 @@ class Views {
     String? root = _rootUuid;
     if (root == null || root == entry.uuid) return '';
     StoredEntry r = batch.firstWhere((StoredEntry e) => e.uuid == root);
-    return ' <a href="${Html.esc('$base/${r.type?.slug}/$root#timeline')}">See the trace</a>';
+    return ' <a href="${Html.esc('$base/${r.type?.slug}/$root$_fromQuery#timeline')}">See the trace</a>';
   }
 
   /// the root entry of the batch on the detail page, for its timeline

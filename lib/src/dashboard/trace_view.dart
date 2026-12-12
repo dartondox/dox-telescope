@@ -26,19 +26,32 @@ class TraceRow {
 }
 
 /// The trace explorer of a batch: a header strip, filters, a waterfall
-/// with groups, and a details panel. No script: a row is a link to
-/// `#s-<id>`; its pane follows a `:target` anchor in the panel. The
-/// anchors are `position: fixed` on a wide screen, so a click does not
-/// scroll; on a narrow screen they are in the flow and the page scrolls
-/// to the open pane.
+/// with groups, and a details panel. No script: a row is the `<label>`
+/// of a hidden radio of one group; the checked radio shows its pane
+/// (`:checked` and `:has()`). A radio adds no history entry, so Back
+/// leaves the page. Space and the arrow keys select too. A `#s-<id>`
+/// link (the deep link of a pane) also opens its pane, as long as no
+/// radio is checked.
 class TraceExplorer {
   TraceExplorer(
     this.base, {
     this.filter = '',
     this.rootTags = const <String>[],
+    this.from = '',
+    this.batchTotal,
   });
 
   final String base;
+
+  /// the number of entries of the whole batch, when the page has only
+  /// the first of them
+  final int? batchTotal;
+
+  /// the list the user came from, kept in the links of the page
+  final String from;
+
+  String get _fromQuery =>
+      from.isEmpty ? '' : 'from=${Uri.encodeQueryComponent(from)}';
 
   /// one of [filters], or empty for all
   final String filter;
@@ -237,6 +250,40 @@ class TraceExplorer {
       for (TraceRow r in all)
         if (r.isGroup) r: idOf('g-${r.first.entry.uuid}', used),
     };
+    Map<String, String> names = <String, String>{
+      for (MapEntry<TimelineItem, String> e in ids.entries)
+        e.value: labelOf(e.key.entry).$1,
+      for (MapEntry<TraceRow, String> e in groupIds.entries)
+        e.value: '${labelOf(e.key.first.entry).$1} ×${e.key.items.length}',
+    };
+    // the rows that the cap leaves in: only they get a radio and a pane
+    _drawn = <String>{};
+    _groupOfHash = <String, String>{
+      for (MapEntry<TraceRow, String> e in groupIds.entries)
+        ?e.key.first.entry.familyHash: e.value,
+    };
+    {
+      int n = 0;
+      if (root != null) {
+        _drawn.add(ids[root]!);
+        n++;
+      }
+      for (TraceRow r in rows) {
+        if (n >= maxRows) break;
+        if (r.isGroup) {
+          _drawn.add(groupIds[r]!);
+          n++;
+          for (TimelineItem i in r.items) {
+            if (n >= maxRows) break;
+            _drawn.add(ids[i]!);
+            n++;
+          }
+        } else {
+          _drawn.add(ids[r.first]!);
+          n++;
+        }
+      }
+    }
     int drawn = 0;
     StringBuffer wf = StringBuffer();
     StringBuffer panes = StringBuffer();
@@ -293,41 +340,64 @@ class TraceExplorer {
     StringBuffer out = StringBuffer(
       '<section class="card trace" id="timeline">',
     );
-    // the selected row is marked; one rule for each row of this page
+    // one rule set for each row of this page: its radio (or, with no
+    // radio checked, its deep link) shows its pane and marks its row
+    String on(String id) =>
+        '.trace:has(#sel-$id:checked),'
+        '.trace:not(:has(.sel:checked)):has(#s-$id:target)';
+    String scoped(String id, String part) =>
+        on(id).split(',').map((String w) => '$w $part').join(',');
     if (selectors.isNotEmpty) {
       out.write('<style>');
-      out.write(
-        selectors
-            .map((String id) => '.trace:has(#s-$id:target) .r-$id')
-            .join(','),
-      );
+      out.write(selectors.map((String id) => scoped(id, '.p-$id')).join(','));
+      out.write('{display:block}');
+      out.write(selectors.map((String id) => scoped(id, '.r-$id')).join(','));
       out.write(
         '{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}',
       );
+      out.write(
+        selectors
+            .map((String id) => '.trace:has(#sel-$id:focus-visible) .r-$id')
+            .join(','),
+      );
+      out.write('{outline:2px solid var(--accent);outline-offset:-2px}');
       // a selected run opens its group
       if (openers.isNotEmpty) {
         out.write(
           openers
-              .map(
-                ((String, String) o) =>
-                    '.trace:has(#s-${o.$1}:target) .k-${o.$2}',
-              )
+              .map(((String, String) o) => scoped(o.$1, '.k-${o.$2}'))
               .join(','),
         );
         out.write('{display:block}');
         out.write(
           openers
-              .map(
-                ((String, String) o) =>
-                    '.trace:has(#s-${o.$1}:target) .r-${o.$2} .caret',
-              )
+              .map(((String, String) o) => scoped(o.$1, '.r-${o.$2} .caret'))
               .join(','),
         );
         out.write('{transform:rotate(90deg)}');
       }
       out.write('</style>');
     }
+    // the radios: one group, out of the flow (a focus never scrolls)
+    out.write('<div class="sels">');
+    out.write(
+      '<input type="radio" class="sel" name="span" id="sel-none" aria-label="No span">',
+    );
+    for (String id in selectors) {
+      out.write(
+        '<input type="radio" class="sel" name="span" id="sel-$id" '
+        'aria-label="${Html.esc(names[id] ?? id)}">',
+      );
+    }
+    out.write('</div>');
     out.write(_header(items, root, layout, rest));
+    int? whole = batchTotal;
+    if (whole != null && whole > batch.length) {
+      out.write(
+        '<p class="note tr-big">This batch has many entries: the trace shows the first '
+        '${batch.length} of $whole entries, and the totals cover the shown entries.</p>',
+      );
+    }
     out.write(_flags(all, groupIds, ids, root));
     out.write(_filterBar(rest));
     out.write('<div class="tr-main"><div class="tr-wf">');
@@ -348,16 +418,49 @@ class TraceExplorer {
     if (drawn >= maxRows && total > maxRows) {
       out.write(
         '<p class="note tr-cut">Showing the first $maxRows rows. '
-        'The tabs below list all ${batch.length} entries.</p>',
+        'The tabs below list ${batch.length} entries.</p>',
       );
     }
     out.write('</div><aside class="tr-panel" aria-label="Span details">');
-    out.write('<i class="tgt" id="s-none"></i>');
     out.write(panes);
     out.write('<p class="tr-hint">Select a span to see its details here.</p>');
     out.write('</aside></div></section>');
     return out.toString();
   }
+
+  /// the time that [spans] cover together: overlaps count once
+  static int busyUs(List<(int, int)> spans) {
+    List<(int, int)> sorted = <(int, int)>[...spans]
+      ..sort(((int, int) a, (int, int) b) => a.$1.compareTo(b.$1));
+    int busy = 0;
+    int at = 0;
+    bool open = false;
+    int start = 0;
+    for (var (int s, int e) in sorted) {
+      if (!open || s > at) {
+        if (open) busy += at - start;
+        start = s;
+        at = e;
+        open = true;
+      } else if (e > at) {
+        at = e;
+      }
+    }
+    if (open) busy += at - start;
+    return busy;
+  }
+
+  Set<String> _drawn = <String>{};
+
+  /// the group id of each query shape that is a group
+  Map<String, String> _groupOfHash = <String, String>{};
+
+  /// [inner] as a control that selects [id] when its row is drawn, else
+  /// as a link to the page of [e]
+  String _pick(String? id, StoredEntry e, String inner) =>
+      id != null && _drawn.contains(id)
+      ? '<label class="lnk" for="sel-$id">$inner</label>'
+      : '<a href="${Html.esc(_href(e))}">$inner</a>';
 
   /// the parts of the root that no span covers, as left and width in %
   static List<(double, double)> _gaps(
@@ -404,20 +507,42 @@ class TraceExplorer {
         .where((TimelineItem i) => i.entry.type == EntryType.query)
         .length;
     int errors = items.where((TimelineItem i) => isError(i.entry)).length;
-    Map<String, int> sums = <String, int>{'query': 0, 'http': 0, 'redis': 0};
+    // busy time: the union of the spans of a type, so parallel spans
+    // count once; app time: the time that no span covers
+    Map<String, List<(int, int)>> spans = <String, List<(int, int)>>{
+      'query': <(int, int)>[],
+      'http': <(int, int)>[],
+      'redis': <(int, int)>[],
+    };
+    Map<String, int> summed = <String, int>{'query': 0, 'http': 0, 'redis': 0};
+    List<(int, int)> everything = <(int, int)>[];
     for (TimelineItem i in rest) {
       if (!i.isBar) continue;
+      (int, int) span = (
+        (i.startUs - layout.startUs).clamp(0, layout.totalUs),
+        (i.startUs - layout.startUs + i.durationUs!).clamp(0, layout.totalUs),
+      );
+      everything.add(span);
       String? k = switch (i.entry.type) {
         EntryType.query => 'query',
         EntryType.httpClient => 'http',
         EntryType.redis => 'redis',
         _ => null,
       };
-      if (k != null) sums[k] = sums[k]! + i.durationUs!;
+      if (k != null) {
+        spans[k]!.add(span);
+        summed[k] = summed[k]! + i.durationUs!;
+      }
     }
+    Map<String, int> sums = <String, int>{
+      for (MapEntry<String, List<(int, int)>> e in spans.entries)
+        e.key: busyUs(e.value),
+    };
+    int app = total - busyUs(everything);
+    if (app < 0) app = 0;
     int used = sums.values.fold(0, (int a, int b) => a + b);
-    int app = total > used ? total - used : 0;
-    int scale = used > total ? used : total;
+    // two types at the same time can still add up past the total
+    int scale = used + app > total ? used + app : total;
     StringBuffer out = StringBuffer(
       '<header class="tr-head"><div class="tr-title">',
     );
@@ -455,10 +580,15 @@ class TraceExplorer {
     out.write('</div><ul class="tr-legend">');
     for (var (String k, String label, int us) in parts) {
       if (us == 0 && k != 'app') continue;
-      int pct = total == 0 ? 0 : (us * 100 / total).round();
+      int pct = total == 0 ? 0 : (us * 100 / total).round().clamp(0, 100);
+      int sum = summed[k] ?? 0;
+      // spans that ran at the same time: their summed time too
+      String parallel = sum > us
+          ? '<span class="dim"> (${Html.esc(durationText(sum))} summed, in parallel)</span>'
+          : '';
       out.write(
         '<li><i class="sw c-$k"></i>$label <b>${Html.esc(durationText(us))}</b>'
-        '<span class="dim">$pct%</span></li>',
+        '<span class="dim">$pct%</span>$parallel</li>',
       );
     }
     out.write('<li><i class="tr-dia"></i>Event</li>');
@@ -478,7 +608,7 @@ class TraceExplorer {
       flags.add(
         '${Html.pill('N+1', 'warn')}<span>The same query ran <strong>${r.items.length} times</strong> '
         '(${Html.esc(durationText(r.totalUs))}). '
-        '<a href="#s-${groupIds[r]}">${Html.esc(labelOf(r.first.entry).$1)} ×${r.items.length}</a></span>',
+        '${_pick(groupIds[r], r.first.entry, '${Html.esc(labelOf(r.first.entry).$1)} ×${r.items.length}')}</span>',
       );
     }
     TimelineItem? slowest;
@@ -493,8 +623,8 @@ class TraceExplorer {
     if (slowest != null) {
       int total = root?.durationUs ?? 0;
       flags.add(
-        '${Html.pill('Slowest', 'info')}<span><a href="#s-${ids[slowest]}">'
-        '${Html.esc(labelOf(slowest.entry).$1)}</a> took <strong>${Html.esc(durationText(slowest.durationUs!))}</strong>'
+        '${Html.pill('Slowest', 'info')}<span>'
+        '${_pick(ids[slowest], slowest.entry, Html.esc(labelOf(slowest.entry).$1))} took <strong>${Html.esc(durationText(slowest.durationUs!))}</strong>'
         '${total > 0 ? ' (${(slowest.durationUs! * 100 / total).round()}% of the trace)' : ''}</span>',
       );
     }
@@ -523,7 +653,11 @@ class TraceExplorer {
 
   String _chip(String key, String label, int n) {
     bool on = key == filter;
-    String href = key.isEmpty ? '?#timeline' : '?tl=$key#timeline';
+    String q = <String>[
+      if (key.isNotEmpty) 'tl=$key',
+      if (_fromQuery.isNotEmpty) _fromQuery,
+    ].join('&');
+    String href = '?$q#timeline';
     return '<a class="chip${on ? ' on' : ''}" href="${Html.esc(href)}"'
         '${on ? ' aria-current="true"' : ''}>${Html.esc(label)} <b>$n</b></a>';
   }
@@ -565,8 +699,8 @@ class TraceExplorer {
     bool err = isError(e);
     bool slow = isSlow(e);
     StringBuffer out = StringBuffer(
-      '<a class="tr-row d$depth r-$id${err ? ' err' : ''}${slow ? ' slow' : ''}" '
-      'href="#s-$id" title="${Html.esc(_title(i, layout))}">'
+      '<label class="tr-row d$depth r-$id${err ? ' err' : ''}${slow ? ' slow' : ''}" '
+      'for="sel-$id" title="${Html.esc(_title(i, layout))}">'
       '<span class="tr-lab"><i class="tr-guide"></i>'
       '${Icons.of(e.type ?? EntryType.event)}'
       '<code class="op">${Html.esc(op)}</code>'
@@ -576,7 +710,7 @@ class TraceExplorer {
       '</span><span class="tr-track">',
     );
     out.write(_mark(i, layout, root: depth == 0, gaps: gaps));
-    out.write('</span></a>');
+    out.write('</span></label>');
     return out.toString();
   }
 
@@ -652,7 +786,7 @@ class TraceExplorer {
       '<span class="cnt">×${r.items.length}</span>'
       '${desc.isEmpty ? '' : '<span class="desc">${Html.esc(desc)}</span>'}'
       '<span class="flag nplus" title="The same query ran ${r.items.length} times">N+1</span>'
-      '</label><a class="tr-track" href="#s-$gid" title="${Html.esc(title)}">',
+      '</label><label class="tr-track" for="sel-$gid" title="${Html.esc(title)}">',
     );
     double end = 0;
     double first = 100;
@@ -672,13 +806,14 @@ class TraceExplorer {
       );
     }
     out.write(_label(first, end - first, '${durationText(r.totalUs)} total'));
-    out.write('</a></div>');
+    out.write('</label></div>');
     return out.toString();
   }
 
   // ---- panes ----
 
   String _paneHead(
+    String id,
     StoredEntry e,
     String op,
     String desc,
@@ -690,17 +825,19 @@ class TraceExplorer {
     double share = durationUs == null ? 0 : durationUs * 100 / layout.totalUs;
     return '<div class="pn-head"><div class="pn-title">'
         '${Icons.of(e.type ?? EntryType.event)}<code class="op">${Html.esc(op)}</code>'
-        '<a class="pn-close" href="#s-none" title="Close" aria-label="Close the details">×</a></div>'
+        '<label class="pn-close" for="sel-none" title="Close">×</label></div>'
         '${desc.isEmpty ? '' : '<p class="pn-desc">${Html.esc(desc)}</p>'}'
         '<dl class="pn-time">'
         '<div><dt>Duration</dt><dd>${durationUs == null ? '<span class="dim">instant</span>' : Html.esc(durationText(durationUs))}</dd></div>'
         '<div><dt>Starts at</dt><dd>+${Html.esc(durationText(offsetUs))}</dd></div>'
         '<div><dt>Share</dt><dd><span class="pn-share"><i style="width:${_pct(share > 100 ? 100 : share)}"></i></span>'
         '${share.round()}%</dd></div></dl>'
-        '<a class="btn pn-open" href="${Html.esc(fullHref)}">Open full entry</a></div>';
+        '<div class="pn-links"><a class="btn pn-open" href="${Html.esc(fullHref)}">Open full entry</a>'
+        '<a class="pn-deep" href="#s-$id" title="A link that opens this span">Link to this span</a></div></div>';
   }
 
-  String _href(StoredEntry e) => '$base/${e.type?.slug}/${e.uuid}';
+  String _href(StoredEntry e) =>
+      '$base/${e.type?.slug}/${e.uuid}${_fromQuery.isEmpty ? '' : '?$_fromQuery'}';
 
   String _pane(
     TimelineItem i,
@@ -714,10 +851,10 @@ class TraceExplorer {
     var (String op, String desc) = labelOf(e);
     TimelineSpot s = layout.spot(i);
     StringBuffer out = StringBuffer(
-      '<i class="tgt" id="s-$id"></i><div class="pane">',
+      '<i class="tgt" id="s-$id"></i><div class="pane p-$id">',
     );
     out.write(
-      _paneHead(e, op, desc, layout, i.durationUs, s.offsetUs, _href(e)),
+      _paneHead(id, e, op, desc, layout, i.durationUs, s.offsetUs, _href(e)),
     );
     out.write('<div class="pn-body">');
     out.write(_body(e, all, ids));
@@ -744,16 +881,22 @@ class TraceExplorer {
           }
         }
         Object? b = c['bindings'];
-        return '${SqlView.render('${c['sql'] ?? ''}')}'
+        String? gid = same > 1 ? _groupOfHash[e.familyHash] : null;
+        // a run of a group: the SQL is on the pane of the group
+        String sql = gid == null
+            ? _sql('${c['sql'] ?? ''}')
+            : '<p class="pn-n1">The same SQL as '
+                  '${_pick(gid, e, 'the group of $same runs')}.</p>';
+        return '$sql'
             '${_facts(<(String, String)>[('Connection', _f(c['connection'])), ('Same query in trace', same > 1 ? '<span class="num">$same times</span>' : '1 time')])}'
             '<div class="pn-pills">${c['slow'] == true ? Html.pill('slow', 'warn') : ''}${same > 1 ? Html.pill('duplicate', 'warn') : ''}</div>'
-            '${b is Map && b.isNotEmpty ? '<h3>Bindings</h3>${Html.keyValues(b)}' : ''}';
+            '${b is Map && b.isNotEmpty ? '<h3>Bindings</h3>${_kv(b, e)}' : ''}';
       case EntryType.httpClient:
         Object? h = c['response_headers'];
         Object? rq = c['headers'];
         return (c['url'] == null
                 ? ''
-                : '<pre class="code pn-url">${Html.esc(c['url'])}</pre>') +
+                : _block(c['url'], e, cls: 'code pn-url')) +
             _facts(<(String, String)>[
               ('Method', _f(c['method'])),
               (
@@ -770,13 +913,13 @@ class TraceExplorer {
               ),
             ]) +
             (rq is Map && rq.isNotEmpty
-                ? '<h3>Request headers</h3>${Html.keyValues(rq)}'
+                ? '<h3>Request headers</h3>${_kv(rq, e)}'
                 : '') +
             (h is Map && h.isNotEmpty
-                ? '<h3>Response headers</h3>${Html.keyValues(h)}'
+                ? '<h3>Response headers</h3>${_kv(h, e)}'
                 : '');
       case EntryType.redis:
-        return '<pre class="code">${Html.esc(c['command'])}</pre>';
+        return _block(c['command'], e);
       case EntryType.cache:
         return _facts(<(String, String)>[
               ('Action', _f(c['type'])),
@@ -789,13 +932,11 @@ class TraceExplorer {
                 c['expiration'] == null ? '' : '${Html.esc(c['expiration'])} s',
               ),
             ]) +
-            (c['value'] == null
-                ? ''
-                : '<h3>Value</h3>${JsonView.render(c['value'])}');
+            (c['value'] == null ? '' : '<h3>Value</h3>${_json(c['value'], e)}');
       case EntryType.log:
         return '${_facts(<(String, String)>[('Level', _f(c['level'])), ('Source', _f(c['source']))])}'
-            '<h3>Message</h3><pre class="code">${Html.esc(c['message'])}</pre>'
-            '${c['context'] == null ? '' : '<h3>Context</h3>${JsonView.render(c['context'])}'}';
+            '<h3>Message</h3>${_block(c['message'], e)}'
+            '${c['context'] == null ? '' : '<h3>Context</h3>${_json(c['context'], e)}'}';
       case EntryType.exception:
         String trace = '${c['trace'] ?? ''}';
         List<String> app = <String>[
@@ -803,7 +944,7 @@ class TraceExplorer {
             if (_isAppFrame(l.trim())) l.trim(),
         ];
         return '${_facts(<(String, String)>[('Class', c['class'] == null ? '' : '<code>${Html.esc(c['class'])}</code>')])}'
-            '<h3>Message</h3><pre class="code">${Html.esc(c['message'])}</pre>'
+            '<h3>Message</h3>${_block(c['message'], e)}'
             '<h3>App frames</h3>${TraceView.render(app.take(5).join('\n'))}';
       case EntryType.view:
         Object? data = c['data'];
@@ -822,7 +963,7 @@ class TraceExplorer {
         return '${_facts(<(String, String)>[('Job', _f(c['name'])), ('Queue', _f(c['queue'])), ('Status', _f(c['status'])), ('Tries', _f(c['tries']))])}'
             '<p>$runs</p>';
       case EntryType.request:
-        return '${_facts(<(String, String)>[('Method', _f(c['method'])), ('Route', c['route'] == null ? '' : '<code>${Html.esc(c['route'])}</code>'), ('Status', Html.status(c['status'])), ('Memory', c['memory'] == null ? '' : '${Html.esc(c['memory'])} MB')])}'
+        return '${_facts(<(String, String)>[('Method', _f(c['method'])), ('Route', c['route'] == null ? '' : '<code>${Html.esc(c['route'])}</code>'), ('Status', Html.status(c['status'])), ('Process memory', c['memory'] == null ? '' : '<span title="The memory of the whole app process when the request ended, not of this request">${Html.esc(c['memory'])} MB</span>')])}'
             '${rootTags.isEmpty ? '' : '<h3>Tags</h3><div class="chips">${rootTags.map((String t) => '<span class="chip">${Html.esc(t)}</span>').join()}</div>'}';
       default:
         return _facts(<(String, String)>[
@@ -836,6 +977,35 @@ class TraceExplorer {
         ]);
     }
   }
+
+  /// the most characters of one block of a pane; the full entry has it
+  /// all
+  static const int paneMax = 1500;
+
+  String _cutNote(StoredEntry e) =>
+      '<p class="note">Cut. <a href="${Html.esc(_href(e))}">Open the full entry</a> to see all of it.</p>';
+
+  /// [v] as a text block, cut to [paneMax]
+  String _block(Object? v, StoredEntry e, {String cls = 'code'}) {
+    String t = v == null ? '' : '$v';
+    return t.length <= paneMax
+        ? '<pre class="$cls">${Html.esc(t)}</pre>'
+        : '<pre class="$cls">${Html.esc(t.substring(0, paneMax))}…</pre>${_cutNote(e)}';
+  }
+
+  String _sql(String sql) => sql.length <= paneMax
+      ? SqlView.render(sql)
+      : '${SqlView.render('${sql.substring(0, paneMax)}…')}<p class="note">Cut: the SQL is longer.</p>';
+
+  String _json(Object? v, StoredEntry e) {
+    String t = Html.jsonText(v);
+    return t.length <= paneMax
+        ? JsonView.render(v)
+        : '<pre class="code">${Html.esc(t.substring(0, paneMax))}…</pre>${_cutNote(e)}';
+  }
+
+  String _kv(Map<Object?, Object?> m, StoredEntry e) =>
+      Html.jsonText(m).length <= paneMax ? Html.keyValues(m) : _json(m, e);
 
   static bool _isAppFrame(String line) {
     (String, String)? frame = TraceView.parse(line);
@@ -852,10 +1022,11 @@ class TraceExplorer {
     var (String op, String desc) = labelOf(r.first.entry);
     TimelineSpot s = layout.spot(r.first);
     StringBuffer out = StringBuffer(
-      '<i class="tgt" id="s-$gid"></i><div class="pane">',
+      '<i class="tgt" id="s-$gid"></i><div class="pane p-$gid">',
     );
     out.write(
       _paneHead(
+        gid,
         r.first.entry,
         '$op ×${r.items.length}',
         desc,
@@ -877,7 +1048,7 @@ class TraceExplorer {
     for (TimelineItem i in r.items) {
       TimelineSpot si = layout.spot(i);
       out.write(
-        '<li><a href="#s-${ids[i]}">+${Html.esc(durationText(si.offsetUs))}</a>'
+        '<li>${_pick(ids[i], i.entry, '+${Html.esc(durationText(si.offsetUs))}')}'
         '<span class="num">${Html.esc(durationText(i.durationUs ?? 0))}</span></li>',
       );
     }

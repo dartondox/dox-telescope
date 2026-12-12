@@ -45,7 +45,11 @@ TelescopeConfig(enabled: env.telescopeEnabled)
 
 ## The dashboard
 
-The dashboard has one list page for each type of entry, and one page for each entry. Each list page has a search by tag. The **Go live** button refreshes the list every 5 seconds. Click **Live** to stop the refresh. The pages use no script.
+The dashboard has one list page for each type of entry, and one page for each entry. Each list page has a search. The **Go live** button refreshes the list every 5 seconds. Click **Live** to stop the refresh. The pages use no script.
+
+When Telescope is on, the web server writes the address of the dashboard in its log when it starts, for example `Telescope: http://127.0.0.1:3000/telescope`.
+
+The **Back to requests** link at the top of an entry page goes back to the list that you came from, with its search, its page and its **Live** state.
 
 The switch at the bottom of the menu sets the theme: **System**, **Light** or **Dark**. A cookie (`telescope_theme`) keeps the choice for one year. **System** uses the setting of the browser.
 
@@ -57,9 +61,9 @@ The top of the trace shows the total time, the number of spans, queries and erro
 
 A query that ran more than one time is one row with the count, for example `SELECT posts ×6`. Click the name of this row to show or hide each run. Click its bar to see the group.
 
-Click a row to see its details in the panel next to the trace. The page stays where it is. The address of the page gets the span (`#s-<id>`), so you can share the link. Click **×** to close the panel. Click **Open full entry** to go to the page of the entry. On a small screen, the panel is below the trace.
+Click a row to see its details in the panel next to the trace. The page stays where it is, and the history of the browser does not change: the **Back** button of the browser goes back to the list. The arrow keys and the space bar also select a row. Click **×** to close the panel. Click **Open full entry** to go to the page of the entry. Use **Link to this span** to get a link that opens the page with this span. On a small screen, the panel opens at the bottom of the screen.
 
-The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The tabs under the trace list all entries. The page of each other entry of the batch has a link to the trace.
+The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The page loads a maximum of 1,000 entries of a batch, and always the request, job or task. When a batch has more entries, the trace tells you, and its totals are for the shown entries. The page of each other entry of the batch has a link to the trace.
 
 Each entry stores its start (`start_us`) and its duration (`duration_us`) in microseconds. Telescope reads the clock one time for each entry. An entry from an older version has no start: the trace shows it as a diamond at its record time.
 
@@ -70,7 +74,7 @@ The search box finds the entries of the list page that you are on. Write one or 
 | Term | Finds |
 | --- | --- |
 | `boom` | The text in a field or in a tag. Case is ignored. |
-| `"two words"` | The two words together, as one term. |
+| `"two words"` | The two words together, as one term. In quotes, write `\"` for a quote. A `-`, a `:` or a `*` in quotes is text. |
 | `status:500` | The tag `status:500`, or the field `status` with the value. A number must be the full value. Text can be a part of the value. |
 | `status:5*` | The tag or the field that starts with `5`. |
 | `headers.accept:json` | A field in a field. |

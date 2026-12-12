@@ -1,4 +1,7 @@
 import 'package:dox_telescope/src/search_query.dart';
+
+import 'dart:math';
+
 import 'package:test/test.dart';
 
 List<String> terms(String q) => <String>[
@@ -67,5 +70,63 @@ void main() {
       SearchQuery.parse(List<String>.filled(50, 'w').join(',')).terms,
       hasLength(SearchQuery.maxTerms),
     );
+  });
+
+  test('the text of a query parses back to the same terms', () {
+    Random r = Random(7);
+    const List<String> chars = <String>[
+      'a',
+      'b',
+      '-',
+      '*',
+      ':',
+      ',',
+      ' ',
+      '"',
+      r'\',
+      '/',
+      'é',
+      '.',
+    ];
+    String show(SearchQuery q) => <String>[
+      for (SearchTerm t in q.terms)
+        '${t.negate}|${t.key}|${t.value}|${t.prefix}',
+    ].join(' ; ');
+    for (int n = 0; n < 3000; n++) {
+      List<SearchTerm> terms = <SearchTerm>[
+        for (int k = 0; k < 1 + r.nextInt(4); k++)
+          () {
+            String? key = <String?>[
+              null,
+              null,
+              'status',
+              'a.b',
+              'k_1',
+            ][r.nextInt(5)];
+            String value = <String>[
+              for (int c = 0; c < 1 + r.nextInt(6); c++)
+                chars[r.nextInt(chars.length)],
+            ].join();
+            return SearchTerm(
+              value,
+              key: key,
+              negate: r.nextBool(),
+              prefix: key != null && r.nextBool(),
+            );
+          }(),
+      ];
+      SearchQuery q = SearchQuery(terms);
+      String text = q.toString();
+      expect(show(SearchQuery.parse(text)), show(q), reason: text);
+    }
+  });
+
+  test('quoted text keeps its minus, quote and star', () {
+    expect(SearchQuery.parse('"-foo"').terms.single.negate, isFalse);
+    expect(SearchQuery.parse('"-foo"').toString(), '"-foo"');
+    expect(SearchQuery.parse(r'"a\"b"').terms.single.value, 'a"b');
+    expect(SearchQuery.parse(r'"a\"b"').toString(), r'"a\"b"');
+    expect(SearchQuery.parse('path:"x*"').terms.single.prefix, isFalse);
+    expect(SearchQuery.parse('path:"x*"*').terms.single.value, 'x*');
   });
 }
