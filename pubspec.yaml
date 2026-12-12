@@ -1,6 +1,6 @@
 name: dox_telescope
 description: A debug dashboard for Dox apps. It records requests, queries, exceptions, jobs, logs and more, and shows them at /telescope.
-version: 0.0.1-beta.1
+version: 0.0.1
 repository: https://github.com/dartondox/dox-telescope
 homepage: https://dartondox.dev
 

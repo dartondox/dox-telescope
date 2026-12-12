@@ -1,3 +1,7 @@
+## 0.0.1
+
+- First stable version. It has the same code as 0.0.1-beta.1.
+
 ## 0.0.1-beta.1
 
 - First version.
