@@ -87,6 +87,12 @@ class SearchQuery {
       SearchTerm? t = _term(token.toString(), quoteAt, endsQuoted);
       if (t != null) terms.add(t);
     }
+    // the text of the query (quotes and escapes added) must fit the cap
+    // too, so the next page parses to the same terms
+    while (terms.isNotEmpty &&
+        SearchQuery(terms).toString().length > maxLength) {
+      terms.removeLast();
+    }
     return SearchQuery(terms);
   }
 

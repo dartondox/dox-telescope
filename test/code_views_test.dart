@@ -94,6 +94,18 @@ void main() {
       expect(html, isNot(contains('"onmouseover')));
     });
 
+    test('a 64 KB query is formatted fast', () {
+      String sql = List<String>.filled(
+        3000,
+        'select a from t where b = 1 and c = 2',
+      ).join(' union ');
+      expect(sql.length, greaterThan(64 * 1024));
+      Stopwatch w = Stopwatch()..start();
+      String html = SqlView.format(sql);
+      expect(w.elapsedMilliseconds, lessThan(300));
+      expect('\n'.allMatches(html).length, greaterThan(5000));
+    });
+
     test('a very long query stays whole', () {
       String sql =
           'select ${List<String>.filled(5000, 'col').join(', ')} from t';

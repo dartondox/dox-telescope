@@ -294,8 +294,9 @@ bool prepareEntry(
     maxEntryBytes: config.maxEntryBytes,
     urlMask: maskUrlText,
   );
-  Map<String, Object?> shaped = shaper.shape(raw, pinned: entry.times);
+  Map<String, Object?> shaped = shaper.shape(raw);
   state.json = shaper.json;
+  state.searchText = shaper.searchText;
   int json = 2 * shaper.used;
   if (state.filtered) {
     state.content = const <String, Object?>{};

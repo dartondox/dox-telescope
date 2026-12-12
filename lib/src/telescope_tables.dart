@@ -36,6 +36,12 @@ class TelescopeTables {
       t.string('family_hash', 32).nullable().index().collation(_exact);
       t.string('type', 20);
       t.longText('content');
+      // the times of the trace: microseconds since the epoch (start), and
+      // microseconds (duration); null for an entry with no time
+      t.bigInteger('start_us').nullable();
+      t.bigInteger('duration_us').nullable();
+      // the values of the content, in lower case, for the word search
+      t.longText('search_text').nullable();
       t.dateTime('created_at').index();
       t.index(<String>['type', 'sequence']);
     });

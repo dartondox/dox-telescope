@@ -163,7 +163,7 @@ void main() {
       expect(Telescope.watches(EntryType.event), isTrue);
       Telescope.runInBatch(() => Telescope.record(PaymentEntry(12, 1200)));
       List<StoredEntry> events = await stored(c, EntryType.event);
-      expect(events.single.content['start_us'], isA<int>());
+      expect(events.single.startUs, isA<int>());
       expect(withoutTimes(events.single.content), <String, Object?>{
         'summary': 'payment 12',
         'cents': 1200,
@@ -323,10 +323,7 @@ void main() {
       last = store.written.last;
       expect(stateOf(last).size, greaterThanOrEqualTo(entryOverheadForTest));
       expect(last.content, isEmpty);
-      expect(
-        stateOf(last).json,
-        matches(RegExp(r'^\{"dump":"b","start_us":\d+\}$')),
-      );
+      expect(stateOf(last).json, '{"dump":"b"}');
     },
   );
 

@@ -731,8 +731,9 @@ void main() {
     (await client.get('/posts/7')).expectStatus(500);
     await Telescope.flush();
     StoredEntry req = (await stored(c, EntryType.request)).single;
-    expect(req.content['start_us'], isA<int>());
-    expect(req.content['duration_us'], isA<int>());
+    expect(req.startUs, isA<int>());
+    expect(req.content.containsKey('start_us'), isFalse);
+    expect(req.durationUs, isA<int>());
     TestResponse page = await client.get('/telescope/requests/${req.uuid}');
     String body = page.body;
     expect(body, contains('id="timeline"'));
@@ -822,7 +823,7 @@ void main() {
       await Telescope.flush();
       StoredEntry e = (await stored(c, EntryType.event)).single;
       expect(e.content['summary'], 'typed');
-      expect(e.content['start_us'], isA<int>());
+      expect(e.startUs, isA<int>());
       expect(entry.map.keys, <String>['summary']);
     });
 
@@ -831,13 +832,10 @@ void main() {
       await Telescope.flush();
       StoredEntry req = (await stored(c, EntryType.request)).single;
       List<StoredEntry> queries = await stored(c, EntryType.query);
-      int start = req.content['start_us']! as int;
+      int start = req.startUs!;
       for (StoredEntry q in queries) {
-        expect(start, lessThanOrEqualTo(q.content['start_us']! as int));
-        expect(
-          start + (req.content['duration_us']! as int),
-          greaterThanOrEqualTo(q.content['start_us']! as int),
-        );
+        expect(start, lessThanOrEqualTo(q.startUs!));
+        expect(start + (req.durationUs!), greaterThanOrEqualTo(q.startUs!));
       }
     });
 
@@ -949,8 +947,9 @@ void main() {
       (await client.get('/big')).expectStatus(200);
       await Telescope.flush();
       StoredEntry req = (await stored(c, EntryType.request)).single;
-      expect(req.content['start_us'], isA<int>());
-      expect(req.content['duration_us'], isA<int>());
+      expect(req.startUs, isA<int>());
+      expect(req.content.containsKey('start_us'), isFalse);
+      expect(req.durationUs, isA<int>());
       TestResponse page = await client.get('/telescope/requests/${req.uuid}');
       expect(page.body, contains('id="timeline"'));
       expect(page.body, contains('class="tr-row d0 r-'));
@@ -1000,6 +999,9 @@ void main() {
         ),
       );
       expect(qp.body, contains('<a class="back" href="$back"'));
+      // the label names the list it goes to, not the type of this page
+      expect(qp.body, contains('<span>Back to requests</span>'));
+      expect(qp.body, contains('<a href="/telescope/queries">Queries</a>'));
       // selecting a span is a radio: the page has no span link that
       // would add a history entry, only the deep link of each pane
       expect(
@@ -1146,6 +1148,129 @@ void main() {
       expect(page.body, contains('class="tr-row d0 r-'));
       expect(page.body, matches(RegExp(r'of 11\d\d entries')));
       expect(page.body, contains('totals cover the shown'));
+    });
+  });
+
+  group('review 10', () {
+    test(
+      'L4: the root is found past 50 dispatches and 1,000 entries',
+      () async {
+        TelescopeStore store = TelescopeStore(c);
+        List<IncomingEntry> rows = <IncomingEntry>[
+          for (int i = 0; i < 60; i++)
+            IncomingEntry(
+              EntryType.job,
+              <String, Object?>{'name': 'Send', 'status': 'pending'},
+              batchId: 'big',
+              times: <String, Object?>{'start_us': 1000 + i},
+            ),
+          for (int i = 0; i < 1100; i++)
+            IncomingEntry(
+              EntryType.query,
+              <String, Object?>{'sql': 'select $i'},
+              batchId: 'big',
+              times: <String, Object?>{'start_us': 2000 + i, 'duration_us': 1},
+            ),
+          IncomingEntry(
+            EntryType.request,
+            <String, Object?>{'method': 'GET', 'uri': '/big', 'status': 200},
+            batchId: 'big',
+            times: <String, Object?>{'start_us': 900, 'duration_us': 9000},
+          ),
+        ];
+        await store.insert(rows);
+        StoredEntry query = (await store.list(
+          EntryType.query,
+          perPage: 1,
+        )).single;
+        var (List<StoredEntry> batch, int total) = await store.batchOf(query);
+        expect(total, 1161);
+        expect(
+          batch.where((StoredEntry e) => e.type == EntryType.request),
+          hasLength(1),
+        );
+      },
+    );
+
+    test(
+      'L5: an id with a control character or a lone surrogate is hashed',
+      () async {
+        for (String id in <String>[
+          'a\u0000b',
+          'tab\there',
+          'x\ud800',
+          'ok_id',
+        ]) {
+          String fit = fitId(id);
+          expect(fit == id, id == 'ok_id', reason: id);
+          expect(fit.length, lessThanOrEqualTo(idLength));
+        }
+        TelescopeStore store = TelescopeStore(c);
+        await store.insert(<IncomingEntry>[
+          IncomingEntry(
+            EntryType.log,
+            <String, Object?>{'message': 'odd ids'},
+            batchId: 'b\u0000x',
+            familyHash: 'f\u0001',
+          ),
+        ]);
+        expect(await store.count(EntryType.log, search: 'odd ids'), 1);
+      },
+    );
+
+    test('M1: a word matches values, not times or key names', () async {
+      TelescopeStore store = TelescopeStore(c);
+      await store.insert(<IncomingEntry>[
+        for (int i = 0; i < 5; i++)
+          IncomingEntry(
+            EntryType.query,
+            <String, Object?>{'sql': 'select $i', 'time': 1.5},
+            times: <String, Object?>{
+              'start_us': 1797046942037242 + i,
+              'duration_us': 1500,
+            },
+          ),
+        IncomingEntry(EntryType.query, <String, Object?>{
+          'sql': 'select 42 from dual',
+          'time': 2,
+        }),
+        IncomingEntry(EntryType.request, <String, Object?>{
+          'method': 'GET',
+          'uri': '/a',
+          'status': 200,
+        }),
+        IncomingEntry(EntryType.request, <String, Object?>{
+          'method': 'GET',
+          'uri': '/status/page',
+          'status': 200,
+        }),
+        IncomingEntry(EntryType.request, <String, Object?>{
+          'method': 'GET',
+          'uri': '/de',
+          'status': 200,
+          'payload': <String, Object?>{'name': 'Über'},
+        }),
+      ]);
+      // 42 is in one value only, not in a stored time
+      expect(await store.count(EntryType.query, search: '42'), 1);
+      // "status" is a key of every request, a value of one
+      expect(await store.count(EntryType.request, search: 'status'), 1);
+      expect(await store.count(EntryType.request, search: 'method'), 0);
+      // a value still matches, and the case of any letter folds
+      expect(await store.count(EntryType.request, search: 'GET'), 3);
+      expect(await store.count(EntryType.request, search: 'über'), 1);
+      expect(await store.count(EntryType.request, search: 'ÜBER'), 1);
+      // the times are columns, as int, on every driver
+      List<StoredEntry> rows = await store.list(
+        EntryType.query,
+        search: 'select',
+      );
+      StoredEntry timed = rows.firstWhere(
+        (StoredEntry e) => e.content['sql'] == 'select 0',
+      );
+      expect(timed.startUs, 1797046942037242);
+      expect(timed.durationUs, 1500);
+      expect(timed.content.containsKey('start_us'), isFalse);
     });
   });
 

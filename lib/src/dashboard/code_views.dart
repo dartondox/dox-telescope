@@ -158,14 +158,29 @@ class SqlView {
     StringBuffer out = StringBuffer();
     String? last;
     bool lineStart = true;
+    // a space waits for the next token: a line break drops it (no copy
+    // of the text at each break)
+    bool space = false;
     for (RegExpMatch m in _token.allMatches(sql)) {
       String text = m.group(0)!;
       if (m.group(7) != null) {
-        // spaces: one space, unless a line break comes next
-        if (!lineStart) out.write(' ');
-        lineStart = false;
+        space = !lineStart;
         continue;
       }
+      bool keyword =
+          m.group(6) != null && _keywords.contains(text.toLowerCase());
+      String word = text.toLowerCase();
+      bool breakHere =
+          keyword &&
+          _breaks.contains(word) &&
+          !(_joined.contains(word) && _isJoinWord(last)) &&
+          out.isNotEmpty;
+      if (breakHere) {
+        out.write('\n');
+      } else if (space) {
+        out.write(' ');
+      }
+      space = false;
       if (m.group(1) != null || m.group(2) != null || m.group(3) != null) {
         String cls = m.group(1) != null ? 's' : '';
         out.write(
@@ -177,19 +192,7 @@ class SqlView {
         out.write('<span class="pa">${Html.esc(text)}</span>');
       } else if (m.group(5) != null) {
         out.write('<span class="nm">${Html.esc(text)}</span>');
-      } else if (m.group(6) != null && _keywords.contains(text.toLowerCase())) {
-        String word = text.toLowerCase();
-        bool breakHere =
-            _breaks.contains(word) &&
-            !(_joined.contains(word) && _isJoinWord(last));
-        if (breakHere && out.isNotEmpty) {
-          // drop the space before the break
-          String done = out.toString().trimRight();
-          out
-            ..clear()
-            ..write(done)
-            ..write('\n');
-        }
+      } else if (keyword) {
         out.write('<span class="kw">${Html.esc(text.toUpperCase())}</span>');
         last = word;
         lineStart = false;

@@ -248,9 +248,11 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .form input[type=text]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 
 /* trace explorer: a waterfall and a span panel, no script. A row is a
-   label of a hidden radio; the checked radio shows its pane and :has()
-   opens the panel (no history entry). A #s-<id> deep link does the
-   same while no radio is checked. Bars: categorical slots 1-3 of
+   label of a hidden radio; radio, row and pane sit side by side, so
+   the checked radio shows its pane with one sibling rule for all rows
+   (no history entry). A #s-<id> deep link does the same while no radio
+   is checked. The pane is a drawer at the right (at the bottom on a
+   small screen). Bars: categorical slots 1-3 of
    the validated reference palette (query blue, HTTP orange, Redis
    aqua), stepped for each theme; the root is neutral; slow is the
    warning status, errors the error status; events are diamonds. Every
@@ -282,8 +284,8 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .tr-filters .chip b{font-weight:600;color:var(--muted)}
 .tr-filters .chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .tr-filters .chip.on b{color:var(--accent)}
-.tr-main{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;border-top:1px solid var(--line-soft)}
-.trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-main{grid-template-columns:minmax(0,1fr) minmax(340px,36%)}
+.tr-main{border-top:1px solid var(--line-soft)}
+.trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{margin-right:min(420px,40vw)}
 .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{--labw:250px}
 .tr-wf{min-width:0}
 .tr-axis{position:sticky;top:var(--top);z-index:3;display:grid;grid-template-columns:var(--labw) minmax(0,1fr);background:var(--sunk);border-bottom:1px solid var(--line)}
@@ -320,13 +322,13 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .grp .tr-lab{cursor:pointer}
 .grp .tr-track{display:block;color:inherit}
 .grp .tr-track:hover{text-decoration:none}
-.gt:focus-visible+.grp{outline:2px solid var(--accent);outline-offset:-2px}
+.gt:focus-visible~.grp{outline:2px solid var(--accent);outline-offset:-2px}
 .kids{display:none}
-.gt:checked~.kids{display:block}
+.gt:checked~.kids,.kids:has(.sel:checked),.trace:not(:has(.sel:checked)) .kids:has(.tgt:target){display:block}
 .caret{position:absolute;left:14px;top:50%;width:0;height:0;margin-top:-4px;border:4px solid transparent;border-left:5px solid var(--muted);transition:transform .12s;transform-origin:2px 4px}
 .grp .tr-guide::after{display:none}
 .grp .tr-guide{bottom:50%}
-.gt:checked+.grp .caret{transform:rotate(90deg)}
+.gt:checked~.grp .caret,.tr-group:has(.kids .sel:checked) .caret,.trace:not(:has(.sel:checked)) .tr-group:has(.kids .tgt:target) .caret{transform:rotate(90deg)}
 .tr-track{position:relative;height:27px;margin:0 var(--pad) 0 var(--s3)}
 .tr-bar{position:absolute;top:9px;height:9px;border-radius:2px;min-width:2px}
 .d0 .tr-bar{top:5px;height:17px;border-radius:3px}
@@ -342,16 +344,17 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .tr-legend .tr-dia{position:static;margin:0 3px;box-shadow:none}
 .tr-none,.tr-cut,.tr-big{margin:0;padding:var(--s3) var(--s5)}
 .tgt{position:fixed;top:0;left:0;width:0;height:0;overflow:hidden}
-.sels{position:fixed;top:0;left:0;width:1px;height:1px;overflow:hidden;opacity:0}
+.sel{position:fixed;top:0;left:0;width:1px;height:1px;margin:0;opacity:0}
 label.tr-row,.grp label.tr-track,label.lnk,.pn-close{cursor:pointer}
 label.lnk{color:var(--accent)}
 label.lnk:hover{text-decoration:underline}
 .pn-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3)}
 .pn-deep{font-size:var(--t-sm)}
-.tr-panel{display:none;min-width:0}
-.trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-panel{display:block;position:sticky;top:var(--top);max-height:calc(100vh - var(--top));overflow:auto;border-left:1px solid var(--line);background:var(--panel)}
-.pane{display:none;padding:var(--s4)}
-.tr-hint{display:none}
+.pane{display:none;position:fixed;z-index:15;top:calc(var(--top) + 12px);right:16px;bottom:16px;width:min(408px,calc(40vw - 12px));overflow:auto;padding:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 12px 32px rgba(16,32,51,.2)}
+/* the same rules for every row: radio, row and pane side by side */
+.sel:checked+.tr-row+.pane,.trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row+.pane{display:block}
+.sel:checked+.tr-row,.trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.sel:focus-visible+.tr-row{outline:2px solid var(--accent);outline-offset:-2px}
 .pn-head{display:grid;gap:var(--s2);padding-bottom:var(--s3);margin-bottom:var(--s3);border-bottom:1px solid var(--line-soft)}
 .pn-title{display:flex;align-items:flex-start;gap:var(--s2)}
 .pn-title svg{width:16px;height:16px;flex:none;margin-top:2px;color:var(--muted)}
@@ -402,9 +405,9 @@ label.lnk:hover{text-decoration:underline}
   .d1 .tr-guide{left:12px}
   .d2 .tr-guide::before{left:-18px}
   .caret{left:8px}
-  .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-main{grid-template-columns:minmax(0,1fr)}
+  .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{margin-right:0}
   .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{--labw:44%}
-  .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-panel{position:fixed;top:auto;left:0;right:0;bottom:0;z-index:20;max-height:62vh;overflow:auto;border-left:0;border-top:2px solid var(--accent);box-shadow:0 -8px 24px rgba(16,32,51,.25)}
+  .pane{top:auto;left:0;right:0;bottom:0;width:auto;max-height:62vh;border-radius:var(--r-lg) var(--r-lg) 0 0;border-top:2px solid var(--accent);box-shadow:0 -8px 24px rgba(16,32,51,.25)}
   .tr-lab .desc{display:none}
   .tr-ticks span.mid{display:none}
   .tr-head,.tr-filters,.tr-flags{padding-left:var(--s4);padding-right:var(--s4)}

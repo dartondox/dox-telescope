@@ -65,7 +65,7 @@ Click a row to see its details in the panel next to the trace. The page stays wh
 
 The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The page loads a maximum of 1,000 entries of a batch, and always the request, job or task. When a batch has more entries, the trace tells you, and its totals are for the shown entries. The page of each other entry of the batch has a link to the trace.
 
-Each entry stores its start (`start_us`) and its duration (`duration_us`) in microseconds. Telescope reads the clock one time for each entry. An entry from an older version has no start: the trace shows it as a diamond at its record time.
+Each entry stores its start and its duration in microseconds, in the columns `start_us` and `duration_us`. Telescope reads the clock one time for each entry. An entry with no start shows as a diamond at its record time.
 
 ### Search
 
@@ -73,7 +73,7 @@ The search box finds the entries of the list page that you are on. Write one or 
 
 | Term | Finds |
 | --- | --- |
-| `boom` | The text in a field or in a tag. Case is ignored. |
+| `boom` | The text in the value of a field, or in a tag. The names of the fields do not count: `status` does not find each request. Case is ignored. |
 | `"two words"` | The two words together, as one term. In quotes, write `\"` for a quote. A `-`, a `:` or a `*` in quotes is text. |
 | `status:500` | The tag `status:500`, or the field `status` with the value. A number must be the full value. Text can be a part of the value. |
 | `status:5*` | The tag or the field that starts with `5`. |
@@ -83,7 +83,7 @@ The search box finds the entries of the list page that you are on. Write one or 
 
 Some keys have a second name. On the requests page, `path` and `url` find the `uri` field. On the cache page, `action` finds the `type` field. A key that is not a field of the entry finds only tags. The search uses the stored values, so a hidden value (`********`) stays hidden. The `?` button shows examples. Click a tag, a method, a status or a route on an entry page to search for it.
 
-On SQLite, the search ignores the case of the letters A to Z only. On SQLite, `ü` does not find `Ü`. Postgres and MySQL ignore the case of all letters.
+A word ignores the case of all letters on all databases. A `key:value` term and a part of a tag also ignore the case of all letters on Postgres and MySQL. On SQLite, they ignore the case of the letters A to Z only: there, `name:ü` does not find `Ü`.
 
 The page of a request shows its queries, logs, exceptions, cache calls, models, emails and the jobs that it dispatched. A query that runs two times in one request has the mark `duplicate`. A slow query has the mark `slow`.
 

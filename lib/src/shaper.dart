@@ -62,20 +62,24 @@ class Shaper {
   /// the JSON of the last [shape]: it is stored as it is
   String json = '{}';
 
+  /// the values of the last [shape] in lower case, one a line, for the
+  /// word search: no key names, so a word matches what the entry says,
+  /// not the name of a field. Folded in Dart, so the case of every
+  /// letter folds the same on every database.
+  String searchText = '';
+
+  /// the most characters of [searchText]
+  static const int maxSearchText = 16 * 1024;
+
   /// the safe copy of [content]. Its JSON ([json]) is never longer than
-  /// [maxEntryBytes] UTF-8 bytes; [used] is its real size. [pinned] (a
-  /// few small values, like the times of the timeline) is added after
-  /// the cut: a cut never drops it, also not the cut of the whole entry.
-  Map<String, Object?> shape(
-    Map<String, Object?> content, {
-    Map<String, Object?> pinned = const <String, Object?>{},
-  }) {
+  /// [maxEntryBytes] UTF-8 bytes; [used] is its real size.
+  Map<String, Object?> shape(Map<String, Object?> content) {
     JsonEncoder encoder = const JsonEncoder();
-    int pinnedBytes = pinned.isEmpty ? 0 : utf8Length(encoder.convert(pinned));
-    _left = maxEntryBytes - pinnedBytes;
+    _left = maxEntryBytes;
     rawBytes = 0;
     truncated = false;
-    Map<String, Object?> out = _map(content, 0)..addAll(pinned);
+    Map<String, Object?> out = _map(content, 0);
+    searchText = valuesText(out);
     String text = encoder.convert(out);
     int size = utf8Length(text);
     if (size <= maxEntryBytes) {
@@ -85,11 +89,10 @@ class Shaper {
     }
     // the estimate was too low: keep a preview. It is escaped again in
     // the JSON, so cut until the encoded result fits.
-    int room = maxEntryBytes - 64 - pinnedBytes;
+    int room = maxEntryBytes - 64;
     while (true) {
       Map<String, Object?> cut = <String, Object?>{
         'truncated': true,
-        ...pinned,
         'preview': cutBytes(text, room < 0 ? 0 : room),
       };
       String encoded = encoder.convert(cut);
@@ -102,6 +105,36 @@ class Shaper {
       }
       room -= bytes - maxEntryBytes + 16;
     }
+  }
+
+  /// the values (not the keys) of [shaped], in lower case, one a line,
+  /// cut to [maxSearchText] characters
+  static String valuesText(Object? shaped) {
+    StringBuffer out = StringBuffer();
+    void walk(Object? v) {
+      if (out.length >= maxSearchText) return;
+      if (v is Map) {
+        for (Object? item in v.values) {
+          walk(item);
+        }
+      } else if (v is Iterable) {
+        for (Object? item in v) {
+          walk(item);
+        }
+      } else if (v != null) {
+        out
+          ..write('$v'.toLowerCase())
+          ..write('\n');
+      }
+    }
+
+    walk(shaped);
+    String text = out.toString();
+    if (text.length <= maxSearchText) return text;
+    int end = maxSearchText;
+    int last = text.codeUnitAt(end - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) end--;
+    return text.substring(0, end);
   }
 
   /// [value] alone, with the same rules (for a part of an entry)

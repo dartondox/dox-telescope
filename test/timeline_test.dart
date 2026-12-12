@@ -15,12 +15,17 @@ StoredEntry entry(
   DateTime? createdAt,
   String? familyHash,
 }) => StoredEntry(<String, dynamic>{
+  'start_us': content['start_us'],
+  'duration_us': content['duration_us'],
   'sequence': ++_seq,
   'uuid': 'u$_seq',
   'batch_id': 'b',
   'family_hash': familyHash,
   'type': type.slug,
-  'content': jsonEncode(content),
+  'content': jsonEncode(<String, Object?>{
+    for (MapEntry<String, Object?> e in content.entries)
+      if (e.key != 'start_us' && e.key != 'duration_us') e.key: e.value,
+  }),
   'created_at': (createdAt ?? DateTime.utc(2026)).toIso8601String(),
 });
 
@@ -201,7 +206,8 @@ void main() {
         'uuid': 'a"b<c>',
         'batch_id': 'b',
         'type': 'logs',
-        'content': '{"start_us":${t0 + 50}}',
+        'start_us': t0 + 50,
+        'content': '{}',
         'created_at': DateTime.utc(2026).toIso8601String(),
       });
       StoredEntry odd2 = StoredEntry(<String, dynamic>{
@@ -209,7 +215,8 @@ void main() {
         'uuid': 'a_b_c_',
         'batch_id': 'b',
         'type': 'logs',
-        'content': '{"start_us":${t0 + 60}}',
+        'start_us': t0 + 60,
+        'content': '{}',
         'created_at': DateTime.utc(2026).toIso8601String(),
       });
       String html = TraceExplorer('/t')
@@ -237,12 +244,22 @@ void main() {
       expect(radios, hasLength(8));
       expect(radios.first, 'none');
       expect(radios.skip(1).toSet(), anchors.toSet());
-      expect(
-        RegExp('name="')
-            .allMatches(html.substring(html.indexOf('class="sels"')))
-            .length,
-        greaterThanOrEqualTo(8),
-      );
+      // each radio sits right before its row, and the row before its
+      // pane, so one sibling rule serves every row
+      for (String id in anchors) {
+        expect(
+          html,
+          matches(
+            RegExp(
+              '<i class="tgt" id="s-$id"></i><input type="radio" class="sel" '
+              'name="span" id="sel-$id"[^>]*><(label|div) class="tr-row[^>]*>'
+              '.*?</(label|div)><div class="pane p-$id"',
+            ),
+          ),
+        );
+      }
+      // no style grows with the rows
+      expect(html, isNot(contains('<style>')));
       // each row is the label of its own radio; no row is a link
       List<RegExpMatch> rows = RegExp(
         r'<label class="tr-row d\d r-([A-Za-z0-9_-]+)[^"]*" for="sel-([^"]+)"',
@@ -259,8 +276,6 @@ void main() {
       expect(html, contains('id="s-a_b_c_"'));
       expect(html, contains('id="s-a_b_c_-2"'));
       expect(rowIds(html).first, startsWith('0:'));
-      // a selected run opens its group
-      expect(html, contains(':checked) .k-g-'));
       // the full entry stays one click away; a pane has a deep link
       expect(html, contains('Open full entry'));
       expect(html, contains('href="#s-a_b_c_"'));
@@ -409,6 +424,19 @@ void main() {
       expect(w.elapsedMilliseconds, lessThan(3000));
       expect(html, contains('Cut: the SQL is longer.'));
       expect(html, contains('Open the full entry</a> to see all of it.'));
+    });
+
+    test('L6: the group pane cuts its SQL too', () {
+      String long =
+          'select * from posts where ${List<String>.filled(500, 'a = ?').join(' and ')}';
+      StoredEntry q(int at) => entry(EntryType.query, <String, Object?>{
+        'sql': long,
+        'start_us': t0 + at,
+        'duration_us': 10,
+      }, familyHash: 'h');
+      String html = TraceExplorer('/t')
+          .render(<StoredEntry>[root(), q(10), q(20)]);
+      expect(RegExp('Cut: the SQL is longer').allMatches(html), hasLength(1));
     });
 
     test('L3: the runs of a group point to the SQL of the group', () {

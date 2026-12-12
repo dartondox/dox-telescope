@@ -286,48 +286,55 @@ class TraceExplorer {
     }
     int drawn = 0;
     StringBuffer wf = StringBuffer();
-    StringBuffer panes = StringBuffer();
-    List<String> selectors = <String>[];
-    List<(String, String)> openers = <(String, String)>[];
+    // each row: its deep link anchor, its radio, the row (the label of
+    // the radio) and its pane, side by side. The rules are the same for
+    // every row: `.sel:checked + .tr-row + .pane`, so the CSS does not
+    // grow with the rows, and a browser with no `:has()` still opens a
+    // pane.
+    String radio(String id) =>
+        '<i class="tgt" id="s-$id"></i>'
+        '<input type="radio" class="sel" name="span" id="sel-$id" '
+        'aria-label="${Html.esc(names[id] ?? id)}">';
+    wf.write(
+      '<input type="radio" class="sel" name="span" id="sel-none" aria-label="No span">',
+    );
     if (root != null) {
       String id = ids[root]!;
+      wf.write(radio(id));
       wf.write(
         _row(root, id, layout, depth: 0, gaps: _gaps(root, rest, layout)),
       );
-      panes.write(_pane(root, id, layout, rest, all, ids));
-      selectors.add(id);
+      wf.write(_pane(root, id, layout, rest, all, ids));
       drawn++;
     }
     for (TraceRow r in rows) {
       if (drawn >= maxRows) break;
       if (r.isGroup) {
         String gid = groupIds[r]!;
-        // expand: a checkbox and its label (no script); a selected child
-        // opens it too (a rule in the style of this page)
+        // expand: a checkbox and its label; a selected run opens it too
         wf.write(
           '<div class="tr-group"><input type="checkbox" class="gt" id="t-$gid"'
           '${filter.isNotEmpty ? ' checked' : ''} aria-label="${Html.esc('Show the ${r.items.length} runs')}">',
         );
+        wf.write(radio(gid));
         wf.write(_groupRow(r, gid, layout));
-        panes.write(_groupPane(r, gid, layout, ids));
-        selectors.add(gid);
+        wf.write(_groupPane(r, gid, layout, ids));
         drawn++;
-        wf.write('<div class="kids k-$gid">');
+        wf.write('<div class="kids">');
         for (TimelineItem i in r.items) {
           if (drawn >= maxRows) break;
           String id = ids[i]!;
+          wf.write(radio(id));
           wf.write(_row(i, id, layout, depth: 2));
-          panes.write(_pane(i, id, layout, rest, all, ids));
-          selectors.add(id);
-          openers.add((id, gid));
+          wf.write(_pane(i, id, layout, rest, all, ids));
           drawn++;
         }
         wf.write('</div></div>');
       } else {
         String id = ids[r.first]!;
+        wf.write(radio(id));
         wf.write(_row(r.first, id, layout, depth: 1));
-        panes.write(_pane(r.first, id, layout, rest, all, ids));
-        selectors.add(id);
+        wf.write(_pane(r.first, id, layout, rest, all, ids));
         drawn++;
       }
     }
@@ -340,56 +347,6 @@ class TraceExplorer {
     StringBuffer out = StringBuffer(
       '<section class="card trace" id="timeline">',
     );
-    // one rule set for each row of this page: its radio (or, with no
-    // radio checked, its deep link) shows its pane and marks its row
-    String on(String id) =>
-        '.trace:has(#sel-$id:checked),'
-        '.trace:not(:has(.sel:checked)):has(#s-$id:target)';
-    String scoped(String id, String part) =>
-        on(id).split(',').map((String w) => '$w $part').join(',');
-    if (selectors.isNotEmpty) {
-      out.write('<style>');
-      out.write(selectors.map((String id) => scoped(id, '.p-$id')).join(','));
-      out.write('{display:block}');
-      out.write(selectors.map((String id) => scoped(id, '.r-$id')).join(','));
-      out.write(
-        '{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}',
-      );
-      out.write(
-        selectors
-            .map((String id) => '.trace:has(#sel-$id:focus-visible) .r-$id')
-            .join(','),
-      );
-      out.write('{outline:2px solid var(--accent);outline-offset:-2px}');
-      // a selected run opens its group
-      if (openers.isNotEmpty) {
-        out.write(
-          openers
-              .map(((String, String) o) => scoped(o.$1, '.k-${o.$2}'))
-              .join(','),
-        );
-        out.write('{display:block}');
-        out.write(
-          openers
-              .map(((String, String) o) => scoped(o.$1, '.r-${o.$2} .caret'))
-              .join(','),
-        );
-        out.write('{transform:rotate(90deg)}');
-      }
-      out.write('</style>');
-    }
-    // the radios: one group, out of the flow (a focus never scrolls)
-    out.write('<div class="sels">');
-    out.write(
-      '<input type="radio" class="sel" name="span" id="sel-none" aria-label="No span">',
-    );
-    for (String id in selectors) {
-      out.write(
-        '<input type="radio" class="sel" name="span" id="sel-$id" '
-        'aria-label="${Html.esc(names[id] ?? id)}">',
-      );
-    }
-    out.write('</div>');
     out.write(_header(items, root, layout, rest));
     int? whole = batchTotal;
     if (whole != null && whole > batch.length) {
@@ -421,10 +378,7 @@ class TraceExplorer {
         'The tabs below list ${batch.length} entries.</p>',
       );
     }
-    out.write('</div><aside class="tr-panel" aria-label="Span details">');
-    out.write(panes);
-    out.write('<p class="tr-hint">Select a span to see its details here.</p>');
-    out.write('</aside></div></section>');
+    out.write('</div></div></section>');
     return out.toString();
   }
 
@@ -851,7 +805,7 @@ class TraceExplorer {
     var (String op, String desc) = labelOf(e);
     TimelineSpot s = layout.spot(i);
     StringBuffer out = StringBuffer(
-      '<i class="tgt" id="s-$id"></i><div class="pane p-$id">',
+      '<div class="pane p-$id" role="region" aria-label="Span details">',
     );
     out.write(
       _paneHead(id, e, op, desc, layout, i.durationUs, s.offsetUs, _href(e)),
@@ -1022,7 +976,7 @@ class TraceExplorer {
     var (String op, String desc) = labelOf(r.first.entry);
     TimelineSpot s = layout.spot(r.first);
     StringBuffer out = StringBuffer(
-      '<i class="tgt" id="s-$gid"></i><div class="pane p-$gid">',
+      '<div class="pane p-$gid" role="region" aria-label="Span details">',
     );
     out.write(
       _paneHead(
@@ -1043,7 +997,7 @@ class TraceExplorer {
       '${Html.esc(durationText(avg))} each on average. One query with <code>IN (…)</code> '
       'or eager loading usually replaces it.</p>',
     );
-    out.write(SqlView.render('${r.first.entry.content['sql'] ?? ''}'));
+    out.write(_sql('${r.first.entry.content['sql'] ?? ''}'));
     out.write('<h3>Runs</h3><ol class="pn-runs">');
     for (TimelineItem i in r.items) {
       TimelineSpot si = layout.spot(i);

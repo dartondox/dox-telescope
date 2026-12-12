@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:dox_core/dox_core.dart';
 
 import 'dashboard/dashboard.dart';
@@ -8,39 +6,26 @@ import 'telescope_config.dart';
 /// Writes one line with the address of the dashboard when the web
 /// server has started: `Telescope: http://127.0.0.1:3000/telescope`.
 ///
-/// It waits for the "Server started at ..." line of dox_core (a log
-/// listener; the providers start before the server listens) and builds
-/// the address like that line does (`Dox.serverUrl`). Only the isolate
-/// that starts the server writes that line, so the notice comes once a
-/// process. Nothing when Telescope is off or the process is no web
-/// server (a queue worker, the scheduler, a command, a test client).
+/// It uses `Dox().onServerStarted`: dox_core runs it once, in the
+/// isolate that starts the server, after its "Server started at" line,
+/// with the address of that line. Nothing when Telescope is off or the
+/// process is no web server (a queue worker, the scheduler, a command, a
+/// test client).
 class StartupNotice {
   StartupNotice(this.config);
 
   final TelescopeConfig config;
 
-  bool _done = false;
-
-  /// listen for the server line; false when it does not (Telescope
-  /// is off, or this is no web server)
+  /// wait for the server; false when it does not (Telescope is off, or
+  /// this is no web server)
   bool listen() {
     if (!config.enabled || !Dox().isWebServer) return false;
-    Logger.listen(_onLog);
+    Dox().onServerStarted(started);
     return true;
   }
 
-  void _onLog(LogEvent event) {
-    if (_done ||
-        event.tag != 'server' ||
-        !'${event.message}'.startsWith('Server started at ')) {
-      return;
-    }
-    _done = true;
-    String line = text(Dox.serverUrl(Dox().server.httpServer));
-    // the logger calls its listeners before it writes the line: write
-    // the notice just after it
-    scheduleMicrotask(() => Logger.info(line, null, 'server'));
-  }
+  /// the server listens at [url]: write the line
+  void started(Uri url) => Logger.info(text('$url'), null, 'server');
 
   /// [serverUrl] as an address to open: a server that listens on every
   /// address (`::`, `0.0.0.0`) is opened at `127.0.0.1`; a specific

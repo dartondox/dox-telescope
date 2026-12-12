@@ -333,6 +333,33 @@ void main() {
       );
     });
 
+    test('the line comes from the server hook, once; not without it', () async {
+      await remakeTables('telescope');
+      List<String> lines = <String>[];
+      void spy(LogEvent e) {
+        if ('${e.message}'.startsWith('Telescope')) lines.add('${e.message}');
+      }
+
+      Logger.listen(spy);
+      addTearDown(() => Logger.removeListener(spy));
+      // a test client starts the providers but no server: no line
+      DoxTestClient client = await DoxTestClient.start(
+        app(
+          TelescopeConfig(
+            enabled: true,
+            connection: 'telescope',
+            authorize: allowAll,
+          ),
+        ),
+      );
+      addTearDown(client.close);
+      expect(lines, isEmpty);
+      // the hook of dox_core gives the address of the server
+      StartupNotice(TelescopeConfig(enabled: true, authorize: allowAll))
+          .started(Uri.parse('http://[::]:4100'));
+      expect(lines, <String>['Telescope: http://127.0.0.1:4100/telescope']);
+    });
+
     test('off, or no web server: it does not listen', () {
       bool web = Dox().isWebServer;
       addTearDown(() => Dox().isWebServer = web);

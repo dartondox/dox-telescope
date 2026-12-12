@@ -144,6 +144,9 @@ class EntryState {
   /// the stored JSON, made once
   String? json;
 
+  /// the values in lower case, for the word search (see `Shaper`)
+  String? searchText;
+
   /// the tags of `TelescopeConfig.tag` are added
   bool tagged = false;
 

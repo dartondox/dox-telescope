@@ -156,7 +156,7 @@ class TelescopeDashboard {
     String title =
         '<a class="back" href="${Html.esc(from.isEmpty ? here : from)}" '
         'title="${Html.esc(from.isEmpty ? 'The list of ${type.title.toLowerCase()}' : 'The list you came from')}">'
-        '${Icons.back}<span>Back to ${Html.esc(type.title.toLowerCase())}</span></a>'
+        '${Icons.back}<span>Back to ${Html.esc((_listType(from) ?? type).title.toLowerCase())}</span></a>'
         '<a href="${Html.esc(here)}">${Html.esc(type.title)}</a>'
         '<span class="crumb">Details</span>';
     return _html(
@@ -237,6 +237,14 @@ class TelescopeDashboard {
   /// back to a dashboard page, never to another site
   String _back(DoxRequest req) =>
       safeLocal('${req.input('back') ?? ''}', base, '$base/requests');
+
+  /// the type of the list at [from] (`<base>/queries?q=...`), or null
+  EntryType? _listType(String from) {
+    if (from.isEmpty) return null;
+    String path = Uri.tryParse(from)?.path ?? '';
+    List<String> parts = path.substring(base.length).split('/');
+    return parts.length > 1 ? EntryType.fromSlug(parts[1]) : null;
+  }
 
   static DateTime? _lastFailureLog;
 

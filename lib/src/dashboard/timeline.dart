@@ -13,13 +13,12 @@ class TimelineItem {
   /// [entry] with its stored times; an old row without them uses its
   /// `created_at` and is a marker
   factory TimelineItem.of(StoredEntry entry) {
-    Object? start = entry.content['start_us'];
-    Object? duration = entry.content['duration_us'];
-    if (start is num) {
+    int? start = entry.startUs;
+    if (start != null) {
       return TimelineItem(
         entry: entry,
-        startUs: start.toInt(),
-        durationUs: duration is num ? duration.toInt() : null,
+        startUs: start,
+        durationUs: entry.durationUs,
       );
     }
     return TimelineItem(

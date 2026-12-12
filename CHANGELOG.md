@@ -12,6 +12,6 @@
 - New: `dox telescope:table`, `dox telescope:prune [--hours=24]` and `dox telescope:clear`. Prune and clear use `--url`, then `TELESCOPE_DATABASE_URL`, then the database of the migrations.
 - New: `TelescopeEntry` and `Telescope.record(entry)` for the entries of an app or a package. `EventWatcher` (in `defaultWatchers()`) turns on the Events page for them.
 - New: `hiddenKeyPrefixes` hides the session, rate limit and login throttle keys of the cache and Redis entries, and their values. The query strings of URLs are hidden like the input fields.
-- New: each entry stores its start (`start_us`) and its duration (`duration_us`) in microseconds, for the timeline.
+- New: each entry stores its start and its duration in microseconds, in the columns `start_us` and `duration_us`, for the trace. The column `search_text` keeps the values of the content in lower case, for the word search.
 - New: `maxEntryBytes` caps the JSON of one entry, and `maxBufferBytes` caps the memory of each isolate. Both count UTF-8 bytes.
 - New: the dashboard routes run the global middleware of the app.

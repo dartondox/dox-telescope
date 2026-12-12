@@ -129,4 +129,39 @@ void main() {
     expect(SearchQuery.parse('path:"x*"').terms.single.prefix, isFalse);
     expect(SearchQuery.parse('path:"x*"*').terms.single.value, 'x*');
   });
+
+  test('a query at the length cap still parses back the same', () {
+    Random r = Random(11);
+    const List<String> chars = <String>[
+      'a',
+      '-',
+      '*',
+      ':',
+      ',',
+      ' ',
+      '"',
+      r'\',
+      's',
+      't',
+      'x',
+    ];
+    String show(SearchQuery q) => <String>[
+      for (SearchTerm t in q.terms)
+        '${t.negate}|${t.key}|${t.value}|${t.prefix}',
+    ].join(' ; ');
+    for (int n = 0; n < 3000; n++) {
+      int length = 180 + r.nextInt(40);
+      String raw = <String>[
+        for (int c = 0; c < length; c++) chars[r.nextInt(chars.length)],
+      ].join();
+      SearchQuery q = SearchQuery.parse(raw);
+      String text = q.toString();
+      expect(
+        text.length,
+        lessThanOrEqualTo(SearchQuery.maxLength),
+        reason: raw,
+      );
+      expect(show(SearchQuery.parse(text)), show(q), reason: raw);
+    }
+  });
 }

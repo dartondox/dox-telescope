@@ -25,9 +25,15 @@ const int idLength = 32;
 /// the length of a tag column
 const int tagLength = 255;
 
-/// [id] as it fits its column: an id longer than it becomes a hash of
-/// it (stable, so the entries of one batch stay together)
-String fitId(String id) => id.length <= idLength ? id : hashText(id);
+/// [id] as it fits its column: an id longer than it, or with a control
+/// character or a lone surrogate (a text column refuses them), becomes a
+/// hash of it (stable, so the entries of one batch stay together)
+String fitId(String id) =>
+    id.length <= idLength &&
+        !id.codeUnits.any((int c) => c < 0x20 || c == 0x7f) &&
+        Shaper.isSafe(id)
+    ? id
+    : hashText(id);
 
 /// [tag] as it fits its column: no NUL (Postgres refuses it in text),
 /// cut to its length, never in the middle of a character
@@ -52,6 +58,8 @@ class StoredEntry {
       familyHash = row['family_hash'] as String?,
       type = EntryType.fromSlug('${row['type']}'),
       content = _decode(row['content']),
+      startUs = _int(row['start_us']),
+      durationUs = _int(row['duration_us']),
       createdAt = _time(row['created_at']);
 
   final int sequence;
@@ -65,6 +73,21 @@ class StoredEntry {
 
   /// the time in UTC
   final DateTime? createdAt;
+
+  /// the start, microseconds since the epoch; null for an entry with no
+  /// time
+  final int? startUs;
+
+  /// the duration in microseconds; null for an entry with no duration
+  final int? durationUs;
+
+  /// a BIGINT as an int, whatever the driver gives (int, num or text)
+  static int? _int(Object? value) => switch (value) {
+    null => null,
+    int v => v,
+    num v => v.toInt(),
+    _ => int.tryParse('$value'),
+  };
 
   static Map<String, Object?> _decode(Object? text) {
     try {
@@ -200,7 +223,10 @@ class TelescopeStore {
           'batch_id': fitId(e.batchId),
           'family_hash': e.familyHash == null ? null : fitId(e.familyHash!),
           'type': e.type.slug,
-          'content': stateOf(e).json ?? _safeJson(e),
+          'content': stateOf(e).json ?? _shaped(e).$1,
+          'start_us': e.times['start_us'],
+          'duration_us': e.times['duration_us'],
+          'search_text': stateOf(e).searchText ?? _shaped(e).$2,
           'created_at': e.createdAt.toUtc(),
         },
     ]);
@@ -214,16 +240,17 @@ class TelescopeStore {
     }
   }
 
-  /// the JSON of an entry that the recorder did not shape (a direct
-  /// [insert]): shaped with no limit, so it is valid for every database
-  static String _safeJson(IncomingEntry e) {
+  /// the JSON and the search text of an entry that the recorder did not
+  /// shape (a direct [insert]): shaped with no limit, so it is valid for
+  /// every database
+  static (String, String) _shaped(IncomingEntry e) {
     Shaper shaper = Shaper(
       hiddenFields: const <String>{},
       maxValueBytes: 1 << 30,
       maxEntryBytes: 1 << 30,
     );
-    shaper.shape(e.content, pinned: e.times);
-    return shaper.json;
+    shaper.shape(e.content);
+    return (shaper.json, shaper.searchText);
   }
 
   /// the monitored tags, and the pause switch
@@ -366,13 +393,6 @@ class TelescopeStore {
     return exact ? t : '%$t%';
   }
 
-  /// [word] as it is in the JSON text of the content (a quote or a
-  /// backslash gets a backslash)
-  static String jsonForm(String word) {
-    String json = jsonEncode(word);
-    return json.substring(1, json.length - 1);
-  }
-
   /// the content keys of a field key that the user types, by type;
   /// any other key is a content key itself
   static const Map<EntryType, Map<String, List<String>>> fieldAliases =
@@ -451,16 +471,15 @@ class TelescopeStore {
     return q;
   }
 
-  /// a plain word: in the JSON text of the content, or in a tag. The
-  /// content is stored masked, so a search finds only what the pages
-  /// show. Lower case on both sides: the tag column is binary on MySQL.
+  /// a plain word: a part of a value of the content (`search_text`, the
+  /// values in lower case, no key names), or of a tag. The content is
+  /// stored masked, so a search finds only what the pages show. The tag
+  /// column is binary on MySQL: lower case on both sides.
   String _wordSql(SearchTerm t, String n, Map<String, dynamic> values) {
-    String word = t.value.toLowerCase();
-    values['${n}a'] = likePattern(word);
-    values['${n}b'] = likePattern(jsonForm(word));
-    values['${n}c'] = likePattern(word);
-    return "(LOWER(content) LIKE @${n}a ESCAPE '!' "
-        "OR LOWER(content) LIKE @${n}b ESCAPE '!' "
+    String word = likePattern(t.value.toLowerCase());
+    values['${n}a'] = word;
+    values['${n}c'] = word;
+    return "(search_text LIKE @${n}a ESCAPE '!' "
         'OR uuid IN (SELECT entry_uuid FROM ${TelescopeTables.tags} '
         "WHERE LOWER(tag) LIKE @${n}c ESCAPE '!'))";
   }
@@ -582,6 +601,9 @@ class TelescopeStore {
         .orderBy('sequence')
         .limit(cap)
         .get();
+    // the root: the request, the run of a job or the task; it has a
+    // duration (a dispatched job, a `pending` entry, has none). The
+    // longest first: the root spans its batch.
     List<Map<String, dynamic>> roots = await table(TelescopeTables.entries)
         .where('batch_id', id)
         .whereIn('type', <String>[
@@ -589,8 +611,9 @@ class TelescopeStore {
           EntryType.job.slug,
           EntryType.schedule.slug,
         ])
-        .orderBy('sequence')
-        .limit(50)
+        .whereRaw('duration_us IS NOT NULL')
+        .orderBy('duration_us', 'desc')
+        .limit(5)
         .get();
     Map<String, dynamic>? row = await table(TelescopeTables.entries)
         .where('batch_id', id)
