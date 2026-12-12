@@ -5,6 +5,8 @@ import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_core/testing.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/dox_telescope.dart';
+import 'package:dox_telescope/src/dashboard/views.dart';
+import 'package:dox_telescope/src/search_query.dart';
 import 'package:dox_telescope/src/store.dart';
 import 'package:test/test.dart';
 
@@ -337,6 +339,247 @@ void main() {
       expect(page.body, contains('&quot;onmouseover'), reason: path);
     }
     await store.unmonitor(evil);
+  });
+
+  group('search', () {
+    late TelescopeStore store;
+    late IncomingEntry boom;
+    late IncomingEntry sql;
+
+    Future<List<String>> found(
+      EntryType type,
+      String search, {
+      String tag = '',
+    }) async => <String>[
+      for (StoredEntry e in await store.list(type, search: search, tag: tag))
+        e.uuid,
+    ];
+
+    setUp(() async {
+      store = TelescopeStore(c);
+      boom = IncomingEntry(
+        EntryType.request,
+        <String, Object?>{
+          'method': 'GET',
+          'uri': '/tel/boom?run=1',
+          'status': 500,
+          'payload': <String, Object?>{'password': '********', 'note': 'Grüße'},
+        },
+        tags: <String>['status:500', 'Auth:12'],
+      );
+      IncomingEntry ok = IncomingEntry(
+        EntryType.request,
+        <String, Object?>{'method': 'POST', 'uri': '/login', 'status': 200},
+        tags: <String>['status:200'],
+      );
+      sql = IncomingEntry(EntryType.query, <String, Object?>{
+        'sql': 'SELECT * FROM "users" WHERE "email" = @p0',
+        'connection': 'main',
+      });
+      await store.insert(<IncomingEntry>[
+        boom,
+        ok,
+        sql,
+        for (String v in <String>['a%b', 'a_b', 'axb', 'a!b'])
+          IncomingEntry(EntryType.cache, <String, Object?>{'key': v}),
+      ]);
+    });
+
+    test('finds a text in any field, in any case', () async {
+      expect(await found(EntryType.request, '/tel/boom'), <String>[boom.uuid]);
+      expect(await found(EntryType.request, 'TEL/BOOM'), <String>[boom.uuid]);
+      expect(await found(EntryType.request, 'grüße'), <String>[boom.uuid]);
+      expect(await found(EntryType.query, '"users"'), <String>[sql.uuid]);
+      expect(await found(EntryType.query, 'from "USERS"'), <String>[sql.uuid]);
+      expect(await found(EntryType.query, 'MAIN'), <String>[sql.uuid]);
+      // only the entries of the type
+      expect(await found(EntryType.query, '/tel/boom'), isEmpty);
+    });
+
+    test(
+      'finds a part of a tag, and an exact tag filter still works',
+      () async {
+        // a word finds a part of a tag (the content has no "auth")
+        expect(await found(EntryType.request, 'AUTH'), <String>[boom.uuid]);
+        expect(await found(EntryType.request, 'status:5*'), <String>[
+          boom.uuid,
+        ]);
+        expect(await found(EntryType.request, '', tag: 'status:500'), <String>[
+          boom.uuid,
+        ]);
+        expect(await found(EntryType.request, '', tag: 'status:50'), isEmpty);
+        expect(
+          await found(EntryType.request, 'boom', tag: 'status:200'),
+          isEmpty,
+        );
+      },
+    );
+
+    test('every word must match', () async {
+      expect(await found(EntryType.request, 'boom 500'), <String>[boom.uuid]);
+      expect(await found(EntryType.request, 'boom login'), isEmpty);
+      expect(await store.count(EntryType.request, search: 'status'), 2);
+    });
+
+    test('% and _ match only themselves', () async {
+      Future<List<Object?>> keys(String s) async => <Object?>[
+        for (StoredEntry e in await store.list(EntryType.cache, search: s))
+          e.content['key'],
+      ];
+      expect(await keys('a%b'), <String>['a%b']);
+      expect(await keys('a_b'), <String>['a_b']);
+      expect(await keys('a!b'), <String>['a!b']);
+      expect(await keys('%'), <String>['a%b']);
+    });
+
+    test(
+      'a secret is masked before it is stored, so it is not found',
+      () async {
+        (await client.post(
+          '/echo',
+          body: <String, String>{'password': 'hunter2', 'name': 'echo-me'},
+          headers: <String, String>{'content-type': 'application/json'},
+        )).expectStatus(200);
+        await Telescope.flush();
+        expect(await found(EntryType.request, 'echo-me'), hasLength(1));
+        expect(await found(EntryType.request, 'hunter2'), isEmpty);
+        TestResponse page = await client.get('/telescope/requests?q=hunter2');
+        expect(page.body, contains('No requests match'));
+        // the mask itself finds the entry, and shows only the mask
+        expect(await found(EntryType.request, '********'), contains(boom.uuid));
+      },
+    );
+
+    test('the page echoes the search escaped, and keeps it in links', () async {
+      const String evil = '<script>"onmouseover=x';
+      // the search drops quotes (they group words); the tag keeps them
+      TestResponse page = await client.get(
+        '/telescope/requests?q=${Uri.encodeQueryComponent("<script>&'x")}'
+        '&tag=${Uri.encodeQueryComponent(evil)}&live=1',
+      );
+      page.expectStatus(200);
+      expect(page.body, isNot(contains('<script')));
+      expect(page.body, isNot(contains('"onmouseover')));
+      expect(page.body, contains('value="&lt;script&gt;&amp;&#39;x"'));
+      expect(page.body, contains('value="&lt;script&gt;&quot;onmouseover=x"'));
+      expect(page.body, contains('No requests match'));
+      expect(page.body, contains('q=%3Cscript%3E%26%27x'));
+      expect(page.body, contains('tag=%3Cscript%3E%22onmouseover%3Dx'));
+      TestResponse hit = await client.get('/telescope/requests?q=boom');
+      expect(hit.body, contains('<strong>1</strong> match'));
+      expect(hit.body, contains('/tel/boom?run=1'));
+      expect(hit.body, isNot(contains('/login')));
+      // paging keeps the search and the live switch
+      String body = Views('/telescope', live: true).list(
+        EntryType.request,
+        <StoredEntry>[],
+        tag: evil,
+        search: evil,
+        page: 2,
+        hasMore: true,
+        families: const <String, int>{},
+      );
+      expect(body, isNot(contains('<script')));
+      expect(body, isNot(contains('"onmouseover')));
+      expect(
+        body,
+        contains(
+          '/telescope/requests?q=%3Cscript%3E%22onmouseover%3Dx'
+          '&amp;tag=%3Cscript%3E%22onmouseover%3Dx&amp;page=3&amp;live=1',
+        ),
+      );
+    });
+
+    test(
+      'key:value terms match a field, by its real key or an alias',
+      () async {
+        expect(await found(EntryType.request, 'method:get'), <String>[
+          boom.uuid,
+        ]);
+        expect(await found(EntryType.request, 'path:/tel/'), <String>[
+          boom.uuid,
+        ]);
+        expect(await found(EntryType.request, 'uri:BOOM'), <String>[boom.uuid]);
+        expect(
+          await found(EntryType.request, 'method:get,path:/tel/,status:500'),
+          <String>[boom.uuid],
+        );
+        expect(
+          await found(EntryType.request, 'method:get status:200'),
+          isEmpty,
+        );
+        expect(await found(EntryType.query, 'sql:"from \\"users\\""'), isEmpty);
+        expect(await found(EntryType.query, 'connection:main'), <String>[
+          sql.uuid,
+        ]);
+        expect(await found(EntryType.query, 'sql:users'), <String>[sql.uuid]);
+        // a nested key
+        expect(await found(EntryType.request, 'payload.note:grüße'), <String>[
+          boom.uuid,
+        ]);
+        // a boolean
+        expect(await found(EntryType.query, 'slow:true'), isEmpty);
+        // an unknown key finds nothing; a field the type does not have too
+        expect(await found(EntryType.request, 'nokey:500'), isEmpty);
+      },
+    );
+
+    test('a number matches whole, or by its start with *', () async {
+      expect(await found(EntryType.request, 'status:500'), <String>[boom.uuid]);
+      expect(await found(EntryType.request, 'status:5'), isEmpty);
+      expect(await found(EntryType.request, 'status:50'), isEmpty);
+      expect(await found(EntryType.request, 'status:5*'), <String>[boom.uuid]);
+      expect(await store.count(EntryType.request, search: 'status:*'), 0);
+    });
+
+    test(
+      'a key:value term also matches a tag, exact or by its start',
+      () async {
+        expect(await found(EntryType.request, 'auth:12'), <String>[boom.uuid]);
+        expect(await found(EntryType.request, 'auth:1'), isEmpty);
+        expect(await found(EntryType.request, 'auth:1*'), <String>[boom.uuid]);
+      },
+    );
+
+    test('a minus excludes', () async {
+      expect(await found(EntryType.request, '-status:500'), hasLength(1));
+      expect(
+        await found(EntryType.request, '-status:500'),
+        isNot(contains(boom.uuid)),
+      );
+      expect(await found(EntryType.request, '-boom'), hasLength(1));
+      expect(await found(EntryType.request, 'boom -grüße'), isEmpty);
+    });
+
+    test('hostile input is literal and safe', () async {
+      for (String s in <String>[
+        "'; drop table telescope_entries; --",
+        'key\'x:1',
+        'a"b:c',
+        'status:%',
+        'status:_00',
+        'path:%tel%',
+        '<script>',
+        'x.\$y:1',
+        r'headers.a\b:1',
+      ]) {
+        expect(await found(EntryType.request, s), isEmpty, reason: s);
+      }
+      expect(await store.count(EntryType.request), 2);
+      // a URL is a word, not a field
+      expect(await found(EntryType.request, 'https://x'), isEmpty);
+    });
+
+    test('a long search is cut', () {
+      expect(
+        SearchQuery.parse('a' * 1000).terms.single.value.length,
+        SearchQuery.maxLength,
+      );
+      expect(
+        SearchQuery.parse(List<String>.filled(20, 'w').join(' ')).terms,
+        hasLength(SearchQuery.maxTerms),
+      );
+    });
   });
 
   test('Telescope does not record itself, nor ignored paths', () async {

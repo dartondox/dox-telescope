@@ -86,7 +86,20 @@ h1,h2,h3{text-wrap:balance;margin:0;font-weight:640;letter-spacing:-.01em}
 .search{display:flex;align-items:center;gap:6px;height:32px;padding:0 var(--s2);border:1px solid var(--line);border-radius:var(--r);background:var(--panel);color:var(--muted)}
 .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .search svg{width:14px;height:14px}
-.search input{border:0;outline:0;background:transparent;color:var(--ink);font:var(--t-sm) var(--mono);width:220px;padding:0}
+.search input{border:0;outline:0;background:transparent;color:var(--ink);font:var(--t-sm) var(--mono);width:300px;padding:0}
+.search .x{color:var(--muted);font-size:16px;line-height:1;padding:0 2px}
+.search .x:hover{color:var(--err);text-decoration:none}
+.help .pop{width:340px;font-size:var(--t-sm)}
+.help .pop ul{margin:0 0 var(--s2);padding-left:18px;color:var(--ink-2)}
+.help .pop li{margin:2px 0}
+.help .pop a{margin-right:6px;white-space:nowrap}
+.help summary{width:32px;justify-content:center;padding:0}
+a.find:hover{text-decoration:none;filter:brightness(1.1)}
+.found{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);color:var(--ink-2);font-size:var(--t-sm)}
+.found q{font-family:var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.found .chip a{color:var(--muted);font-size:15px;line-height:1}
+.found .chip a:hover{color:var(--err);text-decoration:none}
+.found .clear{margin-left:auto}
 .search input::placeholder{font-family:var(--font);color:var(--muted)}
 .btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 var(--s3);border:1px solid var(--line);border-radius:var(--r);background:var(--panel);color:var(--ink);font:500 var(--t-sm) var(--font);cursor:pointer;white-space:nowrap;text-decoration:none}
 .btn:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));text-decoration:none}

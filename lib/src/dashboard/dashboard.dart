@@ -4,6 +4,7 @@ import 'dart:io' show ContentType, HttpStatus;
 import 'package:dox_core/dox_core.dart';
 
 import '../entry.dart';
+import '../search_query.dart';
 import '../store.dart';
 import '../telescope.dart';
 import '../telescope_config.dart';
@@ -70,29 +71,44 @@ class TelescopeDashboard {
     EntryType? type = EntryType.fromSlug('${req.param['type']}');
     if (type == null) return _notFound(req);
     String tag = fitTag('${req.input('tag') ?? ''}'.trim());
+    String search = SearchQuery.parse('${req.input('q') ?? ''}').toString();
     int page = req.integer('page', 1).clamp(1, 100000);
     bool live = req.input('live') == '1';
-    List<StoredEntry> entries = await _store.list(type, tag: tag, page: page);
+    List<StoredEntry> entries = await _store.list(
+      type,
+      tag: tag,
+      search: search,
+      page: page,
+    );
+    bool filtered = tag.isNotEmpty || search.isNotEmpty;
+    int? total = filtered
+        ? await _store.count(type, tag: tag, search: search)
+        : null;
     Map<String, int> families = type == EntryType.exception
         ? await _store.familyCounts(<String>[
             for (StoredEntry e in entries) ?e.familyHash,
           ])
         : const <String, int>{};
     Views v = await _views(live: live);
-    String here = '$base/${type.slug}';
-    String title = tag.isEmpty
-        ? Html.esc(type.title)
-        : '<a href="${Html.esc(here)}">${Html.esc(type.title)}</a>'
-              '<span class="crumb">tag ${Html.esc(tag)}</span>';
+    String title = filtered
+        ? '<a href="${Html.esc('$base/${type.slug}')}">${Html.esc(type.title)}</a>'
+              '<span class="crumb">Search</span>'
+        : Html.esc(type.title);
     return _html(
       v.page(
-        title: tag.isEmpty ? type.title : '${type.title}: $tag',
+        title: <String>[
+          type.title,
+          if (search.isNotEmpty) search,
+          if (tag.isNotEmpty) tag,
+        ].join(': '),
         current: type.slug,
-        top: v.top(title, type: type, tag: tag),
+        top: v.top(title, type: type, tag: tag, search: search),
         body: v.list(
           type,
           entries,
           tag: tag,
+          search: search,
+          total: total,
           page: page,
           hasMore: entries.length == perPage,
           families: families,

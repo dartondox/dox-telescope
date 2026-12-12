@@ -1,4 +1,5 @@
 import '../entry.dart';
+import '../search_query.dart';
 import '../store.dart';
 import '../telescope.dart';
 import 'code_views.dart';
@@ -85,9 +86,54 @@ class Views {
   String _go(StoredEntry e, String html) =>
       '<a class="go" href="${Html.esc(link(e))}">$html</a>';
 
-  String chipLink(EntryType type, String tag) =>
-      '<a class="chip" href="${Html.esc('$base/${type.slug}?tag=${Uri.encodeQueryComponent(tag)}')}" '
-      'title="${Html.esc(tag)}">${Html.esc(tag)}</a>';
+  /// a tag as a link: `key:value` to that search, any other tag to
+  /// the exact tag filter
+  String chipLink(EntryType type, String tag) {
+    int colon = tag.indexOf(':');
+    SearchQuery q = SearchQuery.parse(tag);
+    bool field =
+        colon > 0 &&
+        q.terms.length == 1 &&
+        q.terms.single.key == tag.substring(0, colon) &&
+        '${q.terms.single.key}:${q.terms.single.value}' == tag;
+    String href = field
+        ? listUrl(
+            type,
+            search: SearchQuery.field(
+              q.terms.single.key!,
+              q.terms.single.value,
+            ),
+          )
+        : listUrl(type, tag: tag);
+    return '<a class="chip" href="${Html.esc(href)}" '
+        'title="${Html.esc(tag)}">${Html.esc(tag)}</a>';
+  }
+
+  /// [html] as a link to the search `key:value` of [type]
+  String searchLink(EntryType type, String key, Object? value, String html) =>
+      value == null || '$value'.isEmpty
+      ? html
+      : '<a class="find" href="${Html.esc(listUrl(type, search: SearchQuery.field(key, value)))}" '
+            'title="${Html.esc('Search ${SearchQuery.field(key, value)}')}">$html</a>';
+
+  /// examples for the search help of [type]
+  static List<String> searchExamples(EntryType type) => switch (type) {
+    EntryType.request => <String>[
+      'method:post status:500',
+      'path:/orders -status:200',
+      'status:4*',
+    ],
+    EntryType.httpClient => <String>['method:get url:api.', 'status:5*'],
+    EntryType.query => <String>['sql:users', 'connection:mysql slow:true'],
+    EntryType.exception => <String>['class:StateError', 'message:"not found"'],
+    EntryType.job => <String>['name:SendMail status:failed', 'queue:emails'],
+    EntryType.cache => <String>['action:missed key:user'],
+    EntryType.mail => <String>['subject:welcome', 'to:@example.com'],
+    EntryType.log => <String>['level:error', 'message:timeout'],
+    EntryType.model => <String>['model:User action:deleted'],
+    EntryType.redis => <String>['command:get'],
+    _ => <String>['name:x', '-word'],
+  };
 
   // ---- the shell ----
 
@@ -157,27 +203,75 @@ class Views {
   static String _count(int n) =>
       n >= 10000 ? '${(n / 1000).floor()}k' : n.toString();
 
-  /// The top bar: the title, then the tools. [type] gets a tag search
+  /// the address of the list of [type] with these filters; empty ones
+  /// are left out
+  String listUrl(
+    EntryType type, {
+    String tag = '',
+    String search = '',
+    bool live = false,
+    int page = 1,
+  }) {
+    List<String> q = <String>[
+      if (search.isNotEmpty) 'q=${Uri.encodeQueryComponent(search)}',
+      if (tag.isNotEmpty) 'tag=${Uri.encodeQueryComponent(tag)}',
+      if (page > 1) 'page=$page',
+      if (live) 'live=1',
+    ];
+    return '$base/${type.slug}${q.isEmpty ? '' : '?${q.join('&')}'}';
+  }
+
+  /// what the search box of [type] looks in, for its placeholder
+  static String searchHint(EntryType type) => switch (type) {
+    EntryType.request => 'path, method, status, tag',
+    EntryType.httpClient => 'URL, method, status',
+    EntryType.query => 'SQL, table, connection',
+    EntryType.exception => 'class, message, file',
+    EntryType.job => 'job name, queue, status',
+    EntryType.batch => 'name, status',
+    EntryType.schedule => 'task, cron, outcome',
+    EntryType.cache => 'key, action',
+    EntryType.redis => 'command',
+    EntryType.model => 'model, action, id',
+    EntryType.log => 'message, level',
+    EntryType.mail => 'subject, address',
+    EntryType.notification => 'class, channel',
+    EntryType.gate => 'ability, result',
+    EntryType.view => 'view name',
+    _ => 'any text, tag',
+  };
+
+  /// The top bar: the title, then the tools. [type] gets the search box
   /// and the Live switch.
   String top(
     String titleHtml, {
     EntryType? type,
     String tag = '',
+    String search = '',
     String back = '',
   }) {
     StringBuffer out = StringBuffer('<h1>$titleHtml</h1><div class="tools">');
     if (type != null) {
-      String here = '$base/${type.slug}';
+      String label = 'Search ${type.title.toLowerCase()}';
       out.write(
-        '<form class="search" method="get" action="${Html.esc(here)}" role="search">'
-        '${Icons.search}<input type="search" name="tag" value="${Html.esc(tag)}" '
-        'placeholder="Filter by tag, eg. status:500" aria-label="Filter by tag">'
-        '${live ? '<input type="hidden" name="live" value="1">' : ''}</form>',
+        '<form class="search" method="get" action="${Html.esc('$base/${type.slug}')}" role="search">'
+        '${Icons.search}<input type="search" name="q" value="${Html.esc(search)}" '
+        'maxlength="${SearchQuery.maxLength}" '
+        'placeholder="${Html.esc('$label: ${searchHint(type)}…')}" aria-label="${Html.esc(label)}">'
+        '${tag.isEmpty ? '' : '<input type="hidden" name="tag" value="${Html.esc(tag)}">'}'
+        '${live ? '<input type="hidden" name="live" value="1">' : ''}'
+        '${search.isEmpty ? '' : '<a class="x" href="${Html.esc(listUrl(type, tag: tag, live: live))}" title="Clear the search" aria-label="Clear the search">×</a>'}'
+        '</form>'
+        '<details class="confirm help"><summary class="btn" title="Search help">?</summary>'
+        '<div class="pop"><p>Words and <code>key:value</code> terms. Every term must match.</p>'
+        '<ul>'
+        '<li><code>boom</code> finds the text anywhere, also in tags</li>'
+        '<li><code>status:500</code> a field or a tag; <code>status:5*</code> its start</li>'
+        '<li><code>-status:200</code> leaves out; <code>"two words"</code> is one term</li>'
+        '</ul><p>Examples: ${searchExamples(type).map((String x) => '<a href="${Html.esc(listUrl(type, search: x, live: live))}"><code>${Html.esc(x)}</code></a>').join(' ')}</p>'
+        '</div></details>',
       );
-      String q = tag.isEmpty ? '' : 'tag=${Uri.encodeQueryComponent(tag)}';
-      String liveHref = live
-          ? '$here${q.isEmpty ? '' : '?$q'}'
-          : '$here?${q.isEmpty ? '' : '$q&'}live=1';
+      String liveHref = listUrl(type, tag: tag, search: search, live: !live);
       out.write(
         '<a class="btn live${live ? ' on' : ''}" href="${Html.esc(liveHref)}" '
         'title="${live ? 'Stop the refresh' : 'Refresh this list every 5 seconds'}">'
@@ -717,11 +811,14 @@ class Views {
     _ => 'Entries of this type show here when the app makes them.',
   };
 
-  /// the list page body of [type]
+  /// the list page body of [type]. [total] is the number of matches
+  /// when a filter is on.
   String list(
     EntryType type,
     List<StoredEntry> entries, {
     required String tag,
+    String search = '',
+    int? total,
     required int page,
     required bool hasMore,
     required Map<String, int> families,
@@ -730,21 +827,51 @@ class Views {
       type,
       families,
     );
-    StringBuffer out = StringBuffer('<section class="card">');
-    if (entries.isEmpty) {
+    String name = type.title.toLowerCase();
+    bool filtered = tag.isNotEmpty || search.isNotEmpty;
+    StringBuffer out = StringBuffer();
+    if (filtered) {
+      int n = total ?? entries.length;
       out.write(
-        '<div class="empty"><strong>${tag.isEmpty ? 'No ${Html.esc(type.title.toLowerCase())} yet' : 'Nothing has the tag ${Html.esc(tag)}'}</strong>'
-        '${Html.esc(tag.isEmpty ? emptyText(type) : 'Try another tag, or clear the filter.')}</div>',
+        '<div class="found"><span class="num"><strong>${Html.esc(n)}</strong> '
+        '${Html.esc(n == 1 ? 'match' : 'matches')}</span>'
+        '${search.isEmpty ? '' : '<span>for <q>${Html.esc(search)}</q></span>'}',
+      );
+      if (tag.isNotEmpty) {
+        out.write(
+          '<span class="chip">tag ${Html.esc(tag)}'
+          '<a href="${Html.esc(listUrl(type, search: search, live: live))}" '
+          'title="Remove the tag filter" aria-label="Remove the tag filter">×</a></span>',
+        );
+      }
+      out.write(
+        '<a class="clear" href="${Html.esc(listUrl(type, live: live))}">Clear all filters</a></div>',
+      );
+    }
+    out.write('<section class="card">');
+    if (entries.isEmpty) {
+      String what = <String>[
+        if (search.isNotEmpty) '“$search”',
+        if (tag.isNotEmpty) 'the tag $tag',
+      ].join(' and ');
+      out.write(
+        filtered
+            ? '<div class="empty"><strong>No ${Html.esc(name)} match ${Html.esc(what)}</strong>'
+                  'Try fewer terms. Every term must match the entry or one of its tags.</div>'
+            : '<div class="empty"><strong>No ${Html.esc(name)} yet</strong>'
+                  '${Html.esc(emptyText(type))}</div>',
       );
     } else {
       out.write(table(entries, cols, rowClass));
     }
     out.write('</section>');
     if (page > 1 || hasMore) {
-      String q = tag.isEmpty ? '' : '&tag=${Uri.encodeQueryComponent(tag)}';
-      String here = '$base/${type.slug}';
-      String prev = page > 1 ? '$here?page=${page - 1}$q' : '#';
-      String next = hasMore ? '$here?page=${page + 1}$q' : '#';
+      String prev = page > 1
+          ? listUrl(type, tag: tag, search: search, live: live, page: page - 1)
+          : '#';
+      String next = hasMore
+          ? listUrl(type, tag: tag, search: search, live: live, page: page + 1)
+          : '#';
       out.write(
         '<nav class="pager" aria-label="Pages">'
         '<a class="btn" href="${Html.esc(prev)}" aria-disabled="${page <= 1}">${Icons.back}Newer</a>'
@@ -820,12 +947,21 @@ class Views {
 
   String _request(StoredEntry e, Map<String, Object?> c) {
     String head = _head(
-      '${Html.method(c['method'])}<span class="path">${Html.esc(c['uri'])}</span>${Html.status(c['status'])}',
+      '${searchLink(EntryType.request, 'method', c['method'], Html.method(c['method']))}'
+      '<span class="path">${Html.esc(c['uri'])}</span>'
+      '${searchLink(EntryType.request, 'status', c['status'], Html.status(c['status']))}',
       <(String, String)>[
         ('Duration', ms(c['duration'])),
         (
           'Route',
-          c['route'] == null ? '' : '<code>${Html.esc(c['route'])}</code>',
+          c['route'] == null
+              ? ''
+              : searchLink(
+                  EntryType.request,
+                  'route',
+                  c['route'],
+                  '<code>${Html.esc(c['route'])}</code>',
+                ),
         ),
         ('Client IP', _fact(c['ip'])),
         ('User', _fact(c['user'])),

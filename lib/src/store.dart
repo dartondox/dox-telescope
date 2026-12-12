@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dox_orm/dox_orm.dart';
 
 import 'entry.dart';
+import 'search_query.dart';
 import 'telescope.dart';
 import 'telescope_tables.dart';
 
@@ -307,13 +308,89 @@ class TelescopeStore {
   });
 
   /// the newest entries of [type], [perPage] a page. With [tag] only
-  /// the entries that have it.
+  /// the entries that have it; with [search] only the entries that
+  /// match it (see [searchWords]).
   Future<List<StoredEntry>> list(
     EntryType type, {
     String? tag,
+    String? search,
     int page = 1,
     int perPage = 50,
   }) => _own(() async {
+    List<Map<String, dynamic>> rows = await _filtered(type, tag, search)
+        .orderBy('sequence', 'desc')
+        .offset((page - 1) * perPage)
+        .limit(perPage)
+        .get();
+    return rows.map(StoredEntry.new).toList();
+  });
+
+  /// how many entries [list] finds on all its pages
+  Future<int> count(EntryType type, {String? tag, String? search}) =>
+      _own(() async {
+        Map<String, dynamic>? row = await _filtered(
+          type,
+          tag,
+          search,
+        ).selectRaw('COUNT(*) AS total').first();
+        return int.parse('${row?['total'] ?? 0}');
+      });
+
+  /// [text] as a LIKE pattern that matches it literally, with `%`
+  /// around it unless [exact]
+  static String likePattern(String text, {bool exact = false}) {
+    String t = text
+        .replaceAll('!', '!!')
+        .replaceAll('%', '!%')
+        .replaceAll('_', '!_');
+    return exact ? t : '%$t%';
+  }
+
+  /// [word] as it is in the JSON text of the content (a quote or a
+  /// backslash gets a backslash)
+  static String jsonForm(String word) {
+    String json = jsonEncode(word);
+    return json.substring(1, json.length - 1);
+  }
+
+  /// the content keys of a field key that the user types, by type;
+  /// any other key is a content key itself
+  static const Map<EntryType, Map<String, List<String>>> fieldAliases =
+      <EntryType, Map<String, List<String>>>{
+        EntryType.request: <String, List<String>>{
+          'path': <String>['uri'],
+          'url': <String>['uri'],
+          'controller': <String>['controller_action'],
+        },
+        EntryType.exception: <String, List<String>>{
+          'file': <String>['place'],
+        },
+        EntryType.cache: <String, List<String>>{
+          'action': <String>['type'],
+        },
+        EntryType.model: <String, List<String>>{
+          'id': <String>['key'],
+        },
+        EntryType.httpClient: <String, List<String>>{
+          'path': <String>['url'],
+        },
+        EntryType.log: <String, List<String>>{
+          'text': <String>['message'],
+        },
+      };
+
+  late final Driver _driver = SqlQueryBuilder()
+      .getDBDriver(connection)
+      .getName();
+
+  // ponytail: a scan of the content of all the entries of the type
+  // (fine for a dev tool with pruned tables); add a search index or one
+  // column per searched field if it gets slow
+  QueryBuilder<Map<String, dynamic>> _filtered(
+    EntryType type,
+    String? tag,
+    String? search,
+  ) {
     QueryBuilder<Map<String, dynamic>> q = table(TelescopeTables.entries)
         .where('type', type.slug);
     if (tag != null && tag.isNotEmpty) {
@@ -323,13 +400,106 @@ class TelescopeStore {
         <String, dynamic>{'tag': tag},
       );
     }
-    List<Map<String, dynamic>> rows = await q
-        .orderBy('sequence', 'desc')
-        .offset((page - 1) * perPage)
-        .limit(perPage)
-        .get();
-    return rows.map(StoredEntry.new).toList();
-  });
+    List<SearchTerm> terms = SearchQuery.parse(search).terms;
+    for (int i = 0; i < terms.length; i++) {
+      Map<String, dynamic> values = <String, dynamic>{};
+      String cond = terms[i].key == null
+          ? _wordSql(terms[i], 's$i', values)
+          : _fieldSql(type, terms[i], 's$i', values);
+      q = q.whereRaw(
+        '(CASE WHEN $cond THEN 1 ELSE 0 END) = ${terms[i].negate ? 0 : 1}',
+        values,
+      );
+    }
+    return q;
+  }
+
+  /// a plain word: in the JSON text of the content, or in a tag. The
+  /// content is stored masked, so a search finds only what the pages
+  /// show. Lower case on both sides: the tag column is binary on MySQL.
+  String _wordSql(SearchTerm t, String n, Map<String, dynamic> values) {
+    String word = t.value.toLowerCase();
+    values['${n}a'] = likePattern(word);
+    values['${n}b'] = likePattern(jsonForm(word));
+    values['${n}c'] = likePattern(word);
+    return "(LOWER(content) LIKE @${n}a ESCAPE '!' "
+        "OR LOWER(content) LIKE @${n}b ESCAPE '!' "
+        'OR uuid IN (SELECT entry_uuid FROM ${TelescopeTables.tags} '
+        "WHERE LOWER(tag) LIKE @${n}c ESCAPE '!'))";
+  }
+
+  /// [segments] as a JSON path for MySQL and SQLite: `$."a"."b"`
+  static String jsonPath(List<String> segments) =>
+      '\$${segments.map((String s) => '."$s"').join()}';
+
+  /// `key:value`: the tag `key:value` (or one that starts with it, for
+  /// `key:value*`), or a content field `key` (or an alias of it) that
+  /// has the value. A number matches whole, unless `*` ends the value;
+  /// a text matches a part. The key is checked by [SearchQuery.validKey]
+  /// and goes to SQL only as a bound JSON path.
+  String _fieldSql(
+    EntryType type,
+    SearchTerm t,
+    String n,
+    Map<String, dynamic> values,
+  ) {
+    String key = t.key!;
+    String value = t.value.toLowerCase();
+    values['${n}t'] =
+        '${likePattern('$key:$value'.toLowerCase(), exact: true)}${t.prefix ? '%' : ''}';
+    String part = likePattern(value);
+    String start = '${likePattern(value, exact: true)}%';
+    List<String> parts = <String>[
+      'uuid IN (SELECT entry_uuid FROM ${TelescopeTables.tags} '
+          "WHERE LOWER(tag) LIKE @${n}t ESCAPE '!')",
+    ];
+    List<String> keys = fieldAliases[type]?[key] ?? <String>[key];
+    for (int k = 0; k < keys.length; k++) {
+      List<String> segments = keys[k].split('.');
+      // each use of a path gets its own name
+      int uses = 0;
+      String bind(Object value) {
+        String name = '$n${k}j${uses++}';
+        values[name] = value;
+        return '@$name';
+      }
+
+      String Function() text;
+      String Function() isNumber;
+      switch (_driver) {
+        case Driver.postgres:
+          String path = '{${segments.join(',')}}';
+          text = () =>
+              'CAST(content AS jsonb) #>> CAST(${bind(path)} AS text[])';
+          isNumber = () =>
+              'jsonb_typeof(CAST(content AS jsonb) #> '
+              "CAST(${bind(path)} AS text[])) = 'number'";
+        case Driver.mysql:
+          String path = jsonPath(segments);
+          text = () => 'JSON_UNQUOTE(JSON_EXTRACT(content, ${bind(path)}))';
+          isNumber = () =>
+              'JSON_TYPE(JSON_EXTRACT(content, ${bind(path)})) IN '
+              "('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')";
+        case Driver.sqlite:
+          String path = jsonPath(segments);
+          // json_extract gives 1 and 0 for true and false
+          text = () =>
+              '(CASE json_type(content, ${bind(path)}) '
+              "WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' "
+              'ELSE CAST(json_extract(content, ${bind(path)}) AS TEXT) END)';
+          isNumber = () =>
+              "json_type(content, ${bind(path)}) IN ('integer', 'real')";
+      }
+      String numberMatch = t.prefix
+          ? "LOWER(${text()}) LIKE ${bind(start)} ESCAPE '!'"
+          : 'LOWER(${text()}) = ${bind(value)}';
+      parts.add(
+        '(CASE WHEN ${isNumber()} THEN ($numberMatch) '
+        "ELSE (LOWER(${text()}) LIKE ${bind(part)} ESCAPE '!') END)",
+      );
+    }
+    return '(${parts.join(' OR ')})';
+  }
 
   Future<StoredEntry?> find(String uuid) => _own(() async {
     Map<String, dynamic>? row = await table(TelescopeTables.entries)

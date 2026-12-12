@@ -47,6 +47,21 @@ TelescopeConfig(enabled: env.telescopeEnabled)
 
 The dashboard has one list page for each type of entry, and one page for each entry. Each list page has a search by tag. The **Go live** button refreshes the list every 5 seconds. Click **Live** to stop the refresh. The pages use no script.
 
+### Search
+
+The search box finds the entries of the list page that you are on. Write one or more terms. Spaces or commas go between the terms. An entry must match all the terms.
+
+| Term | Finds |
+| --- | --- |
+| `boom` | The text in a field or in a tag. Case is ignored. |
+| `"two words"` | The two words together, as one term. |
+| `status:500` | The tag `status:500`, or the field `status` with the value. A number must be the full value. Text can be a part of the value. |
+| `status:5*` | The tag or the field that starts with `5`. |
+| `headers.accept:json` | A field in a field. |
+| `-status:200` | The entries that do not match the term. |
+
+Some keys have a second name. On the requests page, `path` and `url` find the `uri` field. On the cache page, `action` finds the `type` field. A key that is not a field of the entry finds only tags. The search uses the stored values, so a hidden value (`********`) stays hidden. The `?` button shows examples. Click a tag, a method, a status or a route on an entry page to search for it.
+
 The page of a request shows its queries, logs, exceptions, cache calls, models, emails and the jobs that it dispatched. A query that runs two times in one request has the mark `duplicate`. A slow query has the mark `slow`.
 
 The buttons at the top pause the recording, start it again, and remove all entries. The pause is in the database, so it stops every isolate and every process. The isolate that serves the button stops at once. The other isolates read the change within a few seconds.
