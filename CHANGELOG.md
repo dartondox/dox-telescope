@@ -1,4 +1,4 @@
-## 0.0.1
+## 0.0.1-beta.1
 
 - First version.
 - New: `TelescopeProvider` and `TelescopeConfig`. Telescope records only when `enabled` is true. The default is on when `APP_ENV` is `development`, `local`, `test` or `testing`. When it is off, Telescope adds no middleware, no listener and no route.
