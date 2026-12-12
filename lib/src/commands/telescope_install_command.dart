@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dox_annotation/command.dart';
 import 'package:dox_annotation/install.dart';
+import 'package:dox_core/dox_core.dart' show Env;
 
 import 'telescope_commands.dart';
 
@@ -36,22 +37,86 @@ class TelescopeInstallCommand extends Command {
     await installer.addDependency('dox_builder', dev: true);
     await installer.addDependency('build_runner', dev: true);
 
-    installer.writeFile('lib/config/telescope.dart', telescopeConfig);
-    installer.writeFile(
-      'lib/providers/telescope_provider.dart',
-      telescopeProvider(installer.appName),
+    bool newConfig = installer.writeFile(
+      'lib/config/telescope.dart',
+      telescopeConfig,
     );
+    String? provider = _providerFile(installer);
+    if (provider == null) {
+      installer.writeFile(
+        'lib/providers/telescope_provider.dart',
+        telescopeProvider(installer.appName),
+      );
+    } else {
+      installer.note(
+        provider == 'lib/providers/telescope_provider.dart'
+            ? 'skipped  $provider (already there)'
+            : 'skipped  lib/providers/telescope_provider.dart '
+                  '(provider already in $provider)',
+      );
+    }
     bool migration = _addMigration(installer);
 
     await installer.buildRunner();
+    String url = 'http://127.0.0.1:${port(installer.root)}';
+    String? path = newConfig ? '/telescope' : _configPath(installer);
     installer.printSummary(<String>[
+      if (_devOnly(installer))
+        'Move dox_telescope from dev_dependencies to dependencies in '
+            'pubspec.yaml: lib/ imports it.',
       if (migration)
         'Make the Telescope tables: `dox migrate`.'
       else
         'Telescope needs its tables. Run `dox add orm` first, then run '
             '`dox add telescope` again to get the migration.',
-      'Start the app and open http://127.0.0.1:${_port(installer)}/telescope',
+      if (path != null)
+        'Start the app and open $url$path'
+      else
+        'Start the app and open $url with the `path` of your Telescope '
+            'config (default /telescope).',
     ]);
+  }
+
+  /// the file under lib/ (relative to the app folder) that already has a
+  /// `extends TelescopeProvider` class, or null
+  String? _providerFile(Installer installer) {
+    Directory lib = Directory('${installer.root.path}/lib');
+    if (!lib.existsSync()) return null;
+    RegExp provider = RegExp(r'\bextends\s+TelescopeProvider\b');
+    for (FileSystemEntity file in lib.listSync(recursive: true)) {
+      if (file is File &&
+          file.path.endsWith('.dart') &&
+          provider.hasMatch(file.readAsStringSync())) {
+        return file.path.substring(installer.root.path.length + 1);
+      }
+    }
+    return null;
+  }
+
+  /// the `path: '...'` of a config that is already there, or null
+  String? _configPath(Installer installer) {
+    File config = File('${installer.root.path}/lib/config/telescope.dart');
+    RegExpMatch? path = RegExp(
+      r'''^\s*path:\s*['"]([^'"$]+)['"]''',
+      multiLine: true,
+    ).firstMatch(config.readAsStringSync());
+    return path?.group(1);
+  }
+
+  /// true when dox_telescope is in dev_dependencies only
+  bool _devOnly(Installer installer) {
+    String section = '';
+    bool dev = false;
+    File pubspec = File('${installer.root.path}/pubspec.yaml');
+    for (String line in pubspec.readAsLinesSync()) {
+      if (line.isNotEmpty && !line.startsWith(' ') && !line.startsWith('#')) {
+        section = line.split(':').first.trim();
+      } else if (RegExp(r'^\s+dox_telescope\s*:').hasMatch(line)) {
+        if (section == 'dependencies') return false;
+        if (section == 'dev_dependencies') dev = true;
+      }
+    }
+    return dev;
   }
 
   /// writes the migration of the tables when the app has dox_migration.
@@ -73,15 +138,13 @@ class TelescopeInstallCommand extends Command {
     return true;
   }
 
-  /// `APP_PORT` of the app `.env`, else 3000 (the default of dox_core)
-  String _port(Installer installer) {
-    File env = File('${installer.root.path}/.env');
+  /// `APP_PORT` of the `.env` of [root], read like dox_core reads it.
+  /// 3000 (the default of dox_core) when it is missing or empty.
+  static String port(Directory root) {
+    File env = File('${root.path}/.env');
     if (!env.existsSync()) return '3000';
-    RegExpMatch? port = RegExp(
-      r'^[ \t]*APP_PORT[ \t]*=[ \t]*(\d+)',
-      multiLine: true,
-    ).firstMatch(env.readAsStringSync());
-    return port?.group(1) ?? '3000';
+    String value = Env.parse(env.readAsStringSync())['APP_PORT'] ?? '';
+    return value.isEmpty ? '3000' : value;
   }
 
   /// `lib/config/telescope.dart`
@@ -103,21 +166,25 @@ TelescopeConfig telescopeConfig = TelescopeConfig(
   // connection. Run the migration on that connection too.
   // connection: 'telescope',
 
-  // The path of the dashboard.
-  // path: '/telescope',
+  // The path of the dashboard. Default: /telescope.
+  // path: '/debug/telescope',
 
   // Entries older than this many hours are removed. 0 keeps them.
-  // pruneHours: 24,
+  // Default: 24.
+  // pruneHours: 48,
 
   // At most this many entries are kept. 0 keeps all of them.
-  // maxEntries: 100000,
+  // Default: 100000.
+  // maxEntries: 10000,
 
   // Says who may open the dashboard. Without it, the dashboard opens
-  // only in the local environments.
+  // only in the local environments. DoxRequest and id() need
+  // `import 'package:dox_core/dox_core.dart';`.
   // authorize: (DoxRequest req) => req.auth?.id() == 1,
 
   // Middleware of the dashboard routes, eg. AuthMiddleware(), so that
-  // authorize can read req.auth.
+  // authorize can read req.auth. AuthMiddleware needs the dox_auth
+  // package and `import 'package:dox_auth/dox_auth.dart';`.
   // middleware: <Object>[AuthMiddleware()],
 
   // What Telescope records. Leave a watcher out to turn it off.
