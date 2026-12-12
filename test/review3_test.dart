@@ -163,7 +163,8 @@ void main() {
       expect(Telescope.watches(EntryType.event), isTrue);
       Telescope.runInBatch(() => Telescope.record(PaymentEntry(12, 1200)));
       List<StoredEntry> events = await stored(c, EntryType.event);
-      expect(events.single.content, <String, Object?>{
+      expect(events.single.content['start_us'], isA<int>());
+      expect(withoutTimes(events.single.content), <String, Object?>{
         'summary': 'payment 12',
         'cents': 1200,
       });
@@ -279,9 +280,10 @@ void main() {
     // a flush would write it if the recorder still wrote
     await Telescope.flush();
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(store.written.map((IncomingEntry e) => stateOf(e).json), <String>[
-      '{"dump":"before"}',
-    ]);
+    expect(
+      store.written.map((IncomingEntry e) => jsonWithoutTimes(stateOf(e).json)),
+      <String>['{"dump":"before"}'],
+    );
     await remakeTables(c);
   });
 
@@ -321,7 +323,10 @@ void main() {
       last = store.written.last;
       expect(stateOf(last).size, greaterThanOrEqualTo(entryOverheadForTest));
       expect(last.content, isEmpty);
-      expect(stateOf(last).json, '{"dump":"b"}');
+      expect(
+        stateOf(last).json,
+        matches(RegExp(r'^\{"dump":"b","start_us":\d+\}$')),
+      );
     },
   );
 

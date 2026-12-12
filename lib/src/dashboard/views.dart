@@ -5,6 +5,7 @@ import '../telescope.dart';
 import 'code_views.dart';
 import 'html.dart';
 import 'icons.dart';
+import 'timeline.dart';
 
 /// One column of a list: its head, its cell (markup) and its class.
 class Column {
@@ -921,7 +922,7 @@ class Views {
     Map<String, Object?> c = entry.content;
     _tags = <String>[for (String t in tags) chipLink(type, t)];
     StringBuffer out = StringBuffer();
-    out.write(switch (type) {
+    String main = switch (type) {
       EntryType.request => _request(entry, c),
       EntryType.query => _query(entry, c, batch),
       EntryType.exception => _exception(entry, c, occurrences),
@@ -929,7 +930,19 @@ class Views {
       EntryType.mail => _mail(entry, c),
       EntryType.log => _log(entry, c),
       _ => _generic(entry, c),
-    });
+    };
+    TimelineItem? root = TimelineLayout.rootOf(<TimelineItem>[
+      for (StoredEntry e in batch) TimelineItem.of(e),
+    ]);
+    _rootUuid = root?.entry.uuid;
+    if (root != null && root.entry.uuid == entry.uuid) {
+      // the timeline comes right after the head card
+      int head = main.indexOf('</section>') + '</section>'.length;
+      main =
+          '${main.substring(0, head)}${TimelineView(base).render(batch)}'
+          '${main.substring(head)}';
+    }
+    out.write(main);
     out.write(_related(entry, batch));
     return out.toString();
   }
@@ -1169,6 +1182,17 @@ class Views {
   }
 
   /// the other entries of the same request, job or task, in tabs
+  /// a link to the timeline on the page of the root, from another entry
+  String _timelineLink(List<StoredEntry> batch, StoredEntry entry) {
+    String? root = _rootUuid;
+    if (root == null || root == entry.uuid) return '';
+    StoredEntry r = batch.firstWhere((StoredEntry e) => e.uuid == root);
+    return ' <a href="${Html.esc('$base/${r.type?.slug}/$root#timeline')}">See the timeline</a>';
+  }
+
+  /// the root entry of the batch on the detail page, for its timeline
+  String? _rootUuid;
+
   String _related(StoredEntry entry, List<StoredEntry> batch) {
     List<StoredEntry> others = <StoredEntry>[
       for (StoredEntry e in batch)
@@ -1211,7 +1235,8 @@ class Views {
     }
     return '<section class="card"><div class="sect" style="padding-bottom:0"><h2>Same batch'
         '<span class="n">${others.length}</span></h2>'
-        '<p class="note" style="margin:0">What the same request, job or task did.</p></div>'
+        '<p class="note" style="margin:0">What the same request, job or task did.'
+        '${_timelineLink(batch, entry)}</p></div>'
         '${Html.tabs('rel', tabs, flush: true)}</section>';
   }
 

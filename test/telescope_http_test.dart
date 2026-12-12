@@ -657,6 +657,43 @@ void main() {
     });
   });
 
+  test('the page of a request shows its timeline', () async {
+    (await client.get('/posts/7')).expectStatus(500);
+    await Telescope.flush();
+    StoredEntry req = (await stored(c, EntryType.request)).single;
+    expect(req.content['start_us'], isA<int>());
+    expect(req.content['duration_us'], isA<int>());
+    TestResponse page = await client.get('/telescope/requests/${req.uuid}');
+    String body = page.body;
+    expect(body, contains('id="timeline"'));
+    List<RegExpMatch> rows = RegExp(
+      r'class="tl-row[^"]*" href="/telescope/([a-z-]+)/[0-9a-f]+"[^>]*>.*?'
+      r'<span class="tl-track">(?:<span class="tl-(?:bar|dia)[^"]*" style="left:([0-9.]+)%)',
+    ).allMatches(body).toList();
+    List<String> types = <String>[for (RegExpMatch m in rows) m.group(1)!];
+    expect(types.first, 'requests');
+    expect(types.where((String t) => t == 'queries'), hasLength(2));
+    expect(types, contains('exceptions'));
+    expect(types, contains('logs'));
+    // the queries come before the exception, and the offsets grow
+    expect(
+      types.indexOf('exceptions'),
+      greaterThan(types.lastIndexOf('queries')),
+    );
+    List<double> lefts = <double>[
+      for (RegExpMatch m in rows) double.parse(m.group(2)!),
+    ];
+    for (int i = 1; i < lefts.length; i++) {
+      expect(lefts[i], greaterThanOrEqualTo(lefts[i - 1]));
+      expect(lefts[i], lessThanOrEqualTo(100));
+    }
+    // a query page links to the timeline of its request
+    StoredEntry q = (await stored(c, EntryType.query)).first;
+    TestResponse qp = await client.get('/telescope/queries/${q.uuid}');
+    expect(qp.body, contains('/telescope/requests/${req.uuid}#timeline'));
+    expect(qp.body, isNot(contains('id="timeline"')));
+  });
+
   test('Telescope does not record itself, nor ignored paths', () async {
     (await client.get('/ignored/x')).expectStatus(200);
     (await client.get('/telescope/requests')).expectStatus(200);

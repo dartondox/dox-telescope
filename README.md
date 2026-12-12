@@ -49,6 +49,14 @@ The dashboard has one list page for each type of entry, and one page for each en
 
 The switch at the bottom of the menu sets the theme: **System**, **Light** or **Dark**. A cookie (`telescope_theme`) keeps the choice for one year. **System** uses the setting of the browser.
 
+### Timeline
+
+The page of a request, a job or a scheduled task shows a timeline of its batch. Each entry is one row, in the order of its start time. An entry with a duration is a bar: the request, job or task itself, queries, Redis commands and HTTP calls. An entry with no duration is a diamond: logs, exceptions, model events, cache calls, emails and the other types. A dispatched job is a diamond that links to the runs of that job.
+
+Above the rows, the timeline shows the total time and the time in queries, HTTP calls and Redis. The rest is app time. It also shows a query that ran more than one time in the batch (N+1), and the slowest entry. Move the pointer on a row to see its start and its duration. The timeline shows a maximum of 500 rows. The page of each other entry of the batch has a link to the timeline.
+
+Each entry stores its start (`start_us`) and its duration (`duration_us`) in microseconds. Telescope reads the clock one time for each entry, when the entry is recorded. An entry from an older version has no start: the timeline shows it as a diamond at its record time.
+
 ### Search
 
 The search box finds the entries of the list page that you are on. Write one or more terms. Spaces or commas go between the terms. An entry must match all the terms.

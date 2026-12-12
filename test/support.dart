@@ -96,3 +96,14 @@ Future<List<StoredEntry>> stored(String connection, EntryType type) async {
 
 /// the label of a tab with its count, as the dashboard prints it
 String tabLabel(String label, int count) => '$label<b class="n">$count</b>';
+
+/// [content] without the times of the timeline (`start_us`,
+/// `duration_us`), which change on each run
+Map<String, Object?> withoutTimes(Map<String, Object?> content) =>
+    <String, Object?>{...content}
+      ..remove('start_us')
+      ..remove('duration_us');
+
+/// [json] without the times of the timeline
+String? jsonWithoutTimes(String? json) =>
+    json?.replaceAll(RegExp(r',"(start_us|duration_us)":\d+'), '');
