@@ -303,6 +303,27 @@ void main() {
       );
     });
 
+    test('an address that listens everywhere opens at 127.0.0.1', () {
+      Map<String, String> cases = <String, String>{
+        'http://[::]:3197': 'http://127.0.0.1:3197',
+        'http://0.0.0.0:3000': 'http://127.0.0.1:3000',
+        'https://[::]:8443': 'https://127.0.0.1:8443',
+        'http://127.0.0.1:3000': 'http://127.0.0.1:3000',
+        'http://localhost:3000': 'http://localhost:3000',
+        'http://[::1]:3000': 'http://[::1]:3000',
+        'http://192.168.1.20:3000': 'http://192.168.1.20:3000',
+        'https://10.0.0.5:443': 'https://10.0.0.5:443',
+      };
+      cases.forEach((String from, String to) {
+        expect(StartupNotice.openable(from), to, reason: from);
+      });
+      expect(
+        StartupNotice(TelescopeConfig(enabled: true, authorize: allowAll))
+            .text('http://[::]:3197'),
+        'Telescope: http://127.0.0.1:3197/telescope',
+      );
+    });
+
     test('outside the local environments with no authorize: a hint', () {
       expect(TelescopeConfig.isLocal, isFalse);
       expect(

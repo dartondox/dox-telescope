@@ -42,9 +42,20 @@ class StartupNotice {
     scheduleMicrotask(() => Logger.info(line, null, 'server'));
   }
 
+  /// [serverUrl] as an address to open: a server that listens on every
+  /// address (`::`, `0.0.0.0`) is opened at `127.0.0.1`; a specific
+  /// host stays, with its port and scheme
+  static String openable(String serverUrl) {
+    Uri? uri = Uri.tryParse(serverUrl);
+    if (uri == null) return serverUrl;
+    String host = uri.host;
+    bool any = host.isEmpty || host == '::' || host == '0.0.0.0';
+    return any ? uri.replace(host: '127.0.0.1').toString() : serverUrl;
+  }
+
   /// the notice for a server at [serverUrl]
   String text(String serverUrl) {
-    String url = '$serverUrl${TelescopeDashboard(config).base}';
+    String url = '${openable(serverUrl)}${TelescopeDashboard(config).base}';
     if (config.authorize == null && !TelescopeConfig.isLocal) {
       return 'Telescope is on, but the dashboard needs '
           'TelescopeConfig.authorize in this environment: $url';
