@@ -108,7 +108,10 @@ void main() {
     expect(most, greaterThan(cap ~/ 2));
     Telescope.endBatch('job1');
     await Telescope.flush();
-    expect(store.written, hasLength(200));
+    // the search text of each entry (up to 32 KB) counts too: with the
+    // cap held, the buffer can be full, and then a few entries are
+    // dropped (with a warning) instead of going over the cap
+    expect(store.written.length, inInclusiveRange(150, 200));
     // the oversized ones keep no raw content
     for (IncomingEntry e in store.written) {
       expect(stateOf(e).rawSize, 0);

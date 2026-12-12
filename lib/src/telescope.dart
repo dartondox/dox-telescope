@@ -312,7 +312,9 @@ bool prepareEntry(
     state.content = raw;
     state.rawSize = shaper.rawBytes;
   }
-  state.size = entryOverhead + json + state.rawSize;
+  // the search text stays in memory until the write, too
+  state.size =
+      entryOverhead + json + state.rawSize + 2 * shaper.searchText.length;
   return true;
 }
 

@@ -404,9 +404,9 @@ void main() {
 
     test('L3: panes are cut, so a big trace stays a small page', () {
       String pad = List<String>.filled(1200, 'name <> ? AND').join(' ');
-      List<StoredEntry> batch = <StoredEntry>[
+      List<StoredEntry> batchOf(int n) => <StoredEntry>[
         root(),
-        for (int i = 0; i < 600; i++)
+        for (int i = 0; i < n; i++)
           entry(EntryType.query, <String, Object?>{
             'sql': 'select * from items where id = $i and $pad',
             'bindings': <String, Object?>{
@@ -416,12 +416,25 @@ void main() {
             'duration_us': 5,
           }, familyHash: 'h$i'),
       ];
+      // warm up, then time 50 rows and 500 rows: the time must grow
+      // about with the rows (quadratic work would be ~100 times)
+      TraceExplorer('/t').render(batchOf(50));
+      Stopwatch small = Stopwatch()..start();
+      TraceExplorer('/t').render(batchOf(50));
+      small.stop();
+      List<StoredEntry> big = batchOf(600);
       Stopwatch w = Stopwatch()..start();
-      String html = TraceExplorer('/t').render(batch);
+      String html = TraceExplorer('/t').render(big);
+      w.stop();
       // 500 rows with a pane each, worst case (12 KB SQL, 300 bindings):
       // about 13 KB a row
       expect(html.length, lessThan(7 * 1024 * 1024), reason: '${html.length}');
-      expect(w.elapsedMilliseconds, lessThan(3000));
+      expect(
+        w.elapsedMicroseconds,
+        lessThan(small.elapsedMicroseconds * 40 + 2000000),
+        reason:
+            'small ${small.elapsedMilliseconds} ms, big ${w.elapsedMilliseconds} ms',
+      );
       expect(html, contains('Cut: the SQL is longer.'));
       expect(html, contains('Open the full entry</a> to see all of it.'));
     });

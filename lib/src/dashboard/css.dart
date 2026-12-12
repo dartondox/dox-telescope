@@ -324,11 +324,16 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .grp .tr-track:hover{text-decoration:none}
 .gt:focus-visible~.grp{outline:2px solid var(--accent);outline-offset:-2px}
 .kids{display:none}
-.gt:checked~.kids,.kids:has(.sel:checked),.trace:not(:has(.sel:checked)) .kids:has(.tgt:target){display:block}
+/* a rule with :has() stands alone: a browser without it drops only that rule */
+.gt:checked~.kids{display:block}
+.kids:has(.sel:checked){display:block}
+.trace:not(:has(.sel:checked)) .kids:has(.tgt:target){display:block}
 .caret{position:absolute;left:14px;top:50%;width:0;height:0;margin-top:-4px;border:4px solid transparent;border-left:5px solid var(--muted);transition:transform .12s;transform-origin:2px 4px}
 .grp .tr-guide::after{display:none}
 .grp .tr-guide{bottom:50%}
-.gt:checked~.grp .caret,.tr-group:has(.kids .sel:checked) .caret,.trace:not(:has(.sel:checked)) .tr-group:has(.kids .tgt:target) .caret{transform:rotate(90deg)}
+.gt:checked~.grp .caret{transform:rotate(90deg)}
+.tr-group:has(.kids .sel:checked) .caret{transform:rotate(90deg)}
+.trace:not(:has(.sel:checked)) .tr-group:has(.kids .tgt:target) .caret{transform:rotate(90deg)}
 .tr-track{position:relative;height:27px;margin:0 var(--pad) 0 var(--s3)}
 .tr-bar{position:absolute;top:9px;height:9px;border-radius:2px;min-width:2px}
 .d0 .tr-bar{top:5px;height:17px;border-radius:3px}
@@ -352,8 +357,10 @@ label.lnk:hover{text-decoration:underline}
 .pn-deep{font-size:var(--t-sm)}
 .pane{display:none;position:fixed;z-index:15;top:calc(var(--top) + 12px);right:16px;bottom:16px;width:min(408px,calc(40vw - 12px));overflow:auto;padding:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 12px 32px rgba(16,32,51,.2)}
 /* the same rules for every row: radio, row and pane side by side */
-.sel:checked+.tr-row+.pane,.trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row+.pane{display:block}
-.sel:checked+.tr-row,.trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.sel:checked+.tr-row+.pane{display:block}
+.trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row+.pane{display:block}
+.sel:checked+.tr-row{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
 .sel:focus-visible+.tr-row{outline:2px solid var(--accent);outline-offset:-2px}
 .pn-head{display:grid;gap:var(--s2);padding-bottom:var(--s3);margin-bottom:var(--s3);border-bottom:1px solid var(--line-soft)}
 .pn-title{display:flex;align-items:flex-start;gap:var(--s2)}

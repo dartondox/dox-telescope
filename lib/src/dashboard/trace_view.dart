@@ -158,9 +158,22 @@ class TraceExplorer {
   );
 
   /// the operation, short and in mono, and a muted description
+  final Map<StoredEntry, (String, String)> _labels =
+      <StoredEntry, (String, String)>{};
+
+  /// [labelOf], once for each entry of the page
+  (String, String) _labelOf(StoredEntry e) =>
+      _labels.putIfAbsent(e, () => labelOf(e));
+
   static (String, String) labelOf(StoredEntry e) {
     Map<String, Object?> c = e.content;
-    String s(String k) => _one(c[k]);
+    // a label is short: only the start of a long value is read
+    String s(String k) {
+      Object? v = c[k];
+      String t = v == null ? '' : '$v';
+      return _one(t.length > 300 ? t.substring(0, 300) : t);
+    }
+
     (String, String) out = switch (e.type) {
       EntryType.request => ('${s('method')} ${_path(s('uri'))}', ''),
       EntryType.query => (_sqlOp(s('sql')), s('connection')),
@@ -252,9 +265,9 @@ class TraceExplorer {
     };
     Map<String, String> names = <String, String>{
       for (MapEntry<TimelineItem, String> e in ids.entries)
-        e.value: labelOf(e.key.entry).$1,
+        e.value: _labelOf(e.key.entry).$1,
       for (MapEntry<TraceRow, String> e in groupIds.entries)
-        e.value: '${labelOf(e.key.first.entry).$1} ×${e.key.items.length}',
+        e.value: '${_labelOf(e.key.first.entry).$1} ×${e.key.items.length}',
     };
     // the rows that the cap leaves in: only they get a radio and a pane
     _drawn = <String>{};
@@ -455,7 +468,7 @@ class TraceExplorer {
     List<TimelineItem> rest,
   ) {
     int total = root?.durationUs ?? layout.totalUs;
-    String name = root == null ? 'Batch' : labelOf(root.entry).$1;
+    String name = root == null ? 'Batch' : _labelOf(root.entry).$1;
     Object? status = root?.entry.content['status'];
     int queries = rest
         .where((TimelineItem i) => i.entry.type == EntryType.query)
@@ -562,7 +575,7 @@ class TraceExplorer {
       flags.add(
         '${Html.pill('N+1', 'warn')}<span>The same query ran <strong>${r.items.length} times</strong> '
         '(${Html.esc(durationText(r.totalUs))}). '
-        '${_pick(groupIds[r], r.first.entry, '${Html.esc(labelOf(r.first.entry).$1)} ×${r.items.length}')}</span>',
+        '${_pick(groupIds[r], r.first.entry, '${Html.esc(_labelOf(r.first.entry).$1)} ×${r.items.length}')}</span>',
       );
     }
     TimelineItem? slowest;
@@ -578,7 +591,7 @@ class TraceExplorer {
       int total = root?.durationUs ?? 0;
       flags.add(
         '${Html.pill('Slowest', 'info')}<span>'
-        '${_pick(ids[slowest], slowest.entry, Html.esc(labelOf(slowest.entry).$1))} took <strong>${Html.esc(durationText(slowest.durationUs!))}</strong>'
+        '${_pick(ids[slowest], slowest.entry, Html.esc(_labelOf(slowest.entry).$1))} took <strong>${Html.esc(durationText(slowest.durationUs!))}</strong>'
         '${total > 0 ? ' (${(slowest.durationUs! * 100 / total).round()}% of the trace)' : ''}</span>',
       );
     }
@@ -634,7 +647,7 @@ class TraceExplorer {
 
   String _title(TimelineItem i, TimelineLayout layout) {
     TimelineSpot s = layout.spot(i);
-    var (String op, String desc) = labelOf(i.entry);
+    var (String op, String desc) = _labelOf(i.entry);
     String time = i.isBar
         ? 'starts at +${durationText(s.offsetUs)}, takes ${durationText(i.durationUs!)}'
         : 'at +${durationText(s.offsetUs)}${i.exact ? '' : ' (record time, older version)'}';
@@ -649,7 +662,7 @@ class TraceExplorer {
     List<(double, double)> gaps = const <(double, double)>[],
   }) {
     StoredEntry e = i.entry;
-    var (String op, String desc) = labelOf(e);
+    var (String op, String desc) = _labelOf(e);
     bool err = isError(e);
     bool slow = isSlow(e);
     StringBuffer out = StringBuffer(
@@ -729,7 +742,7 @@ class TraceExplorer {
   }
 
   String _groupRow(TraceRow r, String gid, TimelineLayout layout) {
-    var (String op, String desc) = labelOf(r.first.entry);
+    var (String op, String desc) = _labelOf(r.first.entry);
     String title =
         '$op ×${r.items.length}: ${durationText(r.totalUs)} in total';
     StringBuffer out = StringBuffer(
@@ -802,7 +815,7 @@ class TraceExplorer {
     Map<TimelineItem, String> ids,
   ) {
     StoredEntry e = i.entry;
-    var (String op, String desc) = labelOf(e);
+    var (String op, String desc) = _labelOf(e);
     TimelineSpot s = layout.spot(i);
     StringBuffer out = StringBuffer(
       '<div class="pane p-$id" role="region" aria-label="Span details">',
@@ -973,7 +986,7 @@ class TraceExplorer {
     TimelineLayout layout,
     Map<TimelineItem, String> ids,
   ) {
-    var (String op, String desc) = labelOf(r.first.entry);
+    var (String op, String desc) = _labelOf(r.first.entry);
     TimelineSpot s = layout.spot(r.first);
     StringBuffer out = StringBuffer(
       '<div class="pane p-$gid" role="region" aria-label="Span details">',

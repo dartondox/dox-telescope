@@ -242,6 +242,7 @@ class TelescopeDashboard {
   EntryType? _listType(String from) {
     if (from.isEmpty) return null;
     String path = Uri.tryParse(from)?.path ?? '';
+    if (!path.startsWith('$base/')) return null;
     List<String> parts = path.substring(base.length).split('/');
     return parts.length > 1 ? EntryType.fromSlug(parts[1]) : null;
   }
@@ -269,12 +270,18 @@ class TelescopeDashboard {
     // only printable ASCII: a header takes nothing else (a browser sends
     // other characters percent-encoded)
     bool control = to.codeUnits.any((int c) => c < 0x20 || c > 0x7e);
-    return to.startsWith('$base/') &&
-            !to.startsWith('//') &&
-            !control &&
-            to.length <= maxLocalLength
-        ? to
-        : fallback;
+    if (!to.startsWith('$base/') ||
+        to.startsWith('//') ||
+        control ||
+        to.length > maxLocalLength) {
+      return fallback;
+    }
+    // the path as a browser reads it (dot segments, `%2E`) must stay in
+    // the dashboard too
+    Uri? uri = Uri.tryParse(to);
+    String path = uri?.path ?? '';
+    bool dots = path.split('/').any((String p) => p == '.' || p == '..');
+    return uri != null && path.startsWith('$base/') && !dots ? to : fallback;
   }
 
   /// the views, with the paused state and the menu counts

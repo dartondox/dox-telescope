@@ -61,11 +61,18 @@ void main() {
     expect(SearchQuery.parse('"" , ,').terms, isEmpty);
   });
 
-  test('a long input is capped', () {
+  test('a long input is capped: a long term is dropped, never cut', () {
+    // a term that can not be shown whole is dropped, not searched cut
+    expect(SearchQuery.parse('x' * 5000).terms, isEmpty);
     expect(
-      SearchQuery.parse('x' * 5000).terms.single.value,
-      hasLength(SearchQuery.maxLength),
+      SearchQuery.parse('${'a' * 300} b').terms.map((SearchTerm t) => t.value),
+      <String>['b'],
     );
+    expect(
+      SearchQuery.parse('b ${'a' * 300}').terms.map((SearchTerm t) => t.value),
+      <String>['b'],
+    );
+    expect(SearchQuery.parse('x' * 190).terms.single.value, hasLength(190));
     expect(
       SearchQuery.parse(List<String>.filled(50, 'w').join(',')).terms,
       hasLength(SearchQuery.maxTerms),
@@ -163,5 +170,14 @@ void main() {
       );
       expect(show(SearchQuery.parse(text)), show(q), reason: raw);
     }
+  });
+
+  test('no text a database refuses gets through', () {
+    expect(SearchQuery.parse('x\u0000y').terms.single.value, 'x�y');
+    expect(SearchQuery.parse('a\ud800b').terms.single.value, 'a�b');
+    expect(
+      SearchQuery.parse('a\u0001b\u007fc').terms.map((SearchTerm t) => t.value),
+      <String>['a', 'b', 'c'],
+    );
   });
 }

@@ -73,7 +73,7 @@ The search box finds the entries of the list page that you are on. Write one or 
 
 | Term | Finds |
 | --- | --- |
-| `boom` | The text in the value of a field, or in a tag. The names of the fields do not count: `status` does not find each request. Case is ignored. |
+| `boom` | The text in the value of a field or of a tag (`500` of the tag `status:500`). The names of the fields and of the tags do not count: `status` does not find each request. Case is ignored. |
 | `"two words"` | The two words together, as one term. In quotes, write `\"` for a quote. A `-`, a `:` or a `*` in quotes is text. |
 | `status:500` | The tag `status:500`, or the field `status` with the value. A number must be the full value. Text can be a part of the value. |
 | `status:5*` | The tag or the field that starts with `5`. |
@@ -83,7 +83,7 @@ The search box finds the entries of the list page that you are on. Write one or 
 
 Some keys have a second name. On the requests page, `path` and `url` find the `uri` field. On the cache page, `action` finds the `type` field. A key that is not a field of the entry finds only tags. The search uses the stored values, so a hidden value (`********`) stays hidden. The `?` button shows examples. Click a tag, a method, a status or a route on an entry page to search for it.
 
-A word ignores the case of all letters on all databases. A `key:value` term and a part of a tag also ignore the case of all letters on Postgres and MySQL. On SQLite, they ignore the case of the letters A to Z only: there, `name:ü` does not find `Ü`.
+A word ignores the case of all letters on all databases. A `key:value` term also ignores the case of all letters on Postgres and MySQL. On SQLite, it ignores the case of the letters A to Z only: there, `name:ü` does not find `Ü`.
 
 The page of a request shows its queries, logs, exceptions, cache calls, models, emails and the jobs that it dispatched. A query that runs two times in one request has the mark `duplicate`. A slow query has the mark `slow`.
 

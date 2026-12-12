@@ -226,7 +226,10 @@ class TelescopeStore {
           'content': stateOf(e).json ?? _shaped(e).$1,
           'start_us': e.times['start_us'],
           'duration_us': e.times['duration_us'],
-          'search_text': stateOf(e).searchText ?? _shaped(e).$2,
+          'search_text': searchTextOf(
+            stateOf(e).searchText ?? _shaped(e).$2,
+            e.tags,
+          ),
           'created_at': e.createdAt.toUtc(),
         },
     ]);
@@ -238,6 +241,23 @@ class TelescopeStore {
     if (tagRows.isNotEmpty) {
       await table(TelescopeTables.tags).insertMany(tagRows);
     }
+  }
+
+  /// [values] (the search text of the content) with the value of each
+  /// tag: the part after the first colon (`500` of `status:500`), or the
+  /// whole tag. The key of a tag is not a value, like a field name.
+  static String searchTextOf(String values, List<String> tags) {
+    if (tags.isEmpty) return values;
+    StringBuffer out = StringBuffer(values);
+    for (String tag in tags) {
+      int colon = tag.indexOf(':');
+      out
+        ..write((colon < 0 ? tag : tag.substring(colon + 1)).toLowerCase())
+        ..write('\n');
+    }
+    String text = out.toString();
+    int max = Shaper.maxSearchText + 1024;
+    return text.length <= max ? text : Shaper.safeText(text.substring(0, max));
   }
 
   /// the JSON and the search text of an entry that the recorder did not
@@ -471,17 +491,12 @@ class TelescopeStore {
     return q;
   }
 
-  /// a plain word: a part of a value of the content (`search_text`, the
-  /// values in lower case, no key names), or of a tag. The content is
-  /// stored masked, so a search finds only what the pages show. The tag
-  /// column is binary on MySQL: lower case on both sides.
+  /// a plain word: a part of a value (`search_text`: the values of the
+  /// content and of the tags, in lower case, no key names). The content
+  /// is stored masked, so a search finds only what the pages show.
   String _wordSql(SearchTerm t, String n, Map<String, dynamic> values) {
-    String word = likePattern(t.value.toLowerCase());
-    values['${n}a'] = word;
-    values['${n}c'] = word;
-    return "(search_text LIKE @${n}a ESCAPE '!' "
-        'OR uuid IN (SELECT entry_uuid FROM ${TelescopeTables.tags} '
-        "WHERE LOWER(tag) LIKE @${n}c ESCAPE '!'))";
+    values['${n}a'] = likePattern(t.value.toLowerCase());
+    return "(search_text LIKE @${n}a ESCAPE '!')";
   }
 
   /// [segments] as a JSON path for MySQL and SQLite: `$."a"."b"`. An

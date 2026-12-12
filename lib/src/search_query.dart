@@ -1,3 +1,5 @@
+import 'shaper.dart';
+
 /// One term of a search: a word, or a `key:value` field term.
 class SearchTerm {
   const SearchTerm(
@@ -36,8 +38,12 @@ class SearchTerm {
 class SearchQuery {
   SearchQuery(this.terms);
 
-  /// the longest text read; the rest is cut
+  /// the longest text of a query, as the search box shows it; a term
+  /// that does not fit is dropped
   static const int maxLength = 200;
+
+  /// the most characters of the input that are read
+  static const int maxRawLength = 2000;
 
   /// the most terms used; the rest are dropped
   static const int maxTerms = 8;
@@ -52,8 +58,14 @@ class SearchQuery {
 
   /// the terms of [input]
   static SearchQuery parse(String? input) {
+    // split first (a long term is dropped whole below, never cut), and
+    // no text a database refuses: NUL, a lone surrogate, a control
+    // character (they become a space or U+FFFD)
     String text = input ?? '';
-    if (text.length > maxLength) text = text.substring(0, maxLength);
+    if (text.length > maxRawLength) text = text.substring(0, maxRawLength);
+    text = Shaper.safeText(
+      text.replaceAll(RegExp('[\\x01-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]'), ' '),
+    );
     List<SearchTerm> terms = <SearchTerm>[];
     int i = 0;
     while (i < text.length && terms.length < maxTerms) {
@@ -88,12 +100,17 @@ class SearchQuery {
       if (t != null) terms.add(t);
     }
     // the text of the query (quotes and escapes added) must fit the cap
-    // too, so the next page parses to the same terms
-    while (terms.isNotEmpty &&
-        SearchQuery(terms).toString().length > maxLength) {
-      terms.removeLast();
+    // too, so the next page parses to the same terms: a term that does
+    // not fit is dropped whole, the others stay
+    List<SearchTerm> kept = <SearchTerm>[];
+    int length = 0;
+    for (SearchTerm t in terms) {
+      int add = _show(t).length + (kept.isEmpty ? 0 : 1);
+      if (length + add > maxLength) continue;
+      kept.add(t);
+      length += add;
     }
-    return SearchQuery(terms);
+    return SearchQuery(kept);
   }
 
   static bool _isSeparator(int c) =>

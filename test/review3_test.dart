@@ -327,6 +327,26 @@ void main() {
     },
   );
 
+  test('L6: the search text counts in the memory of an entry', () async {
+    MemStore store = MemStore();
+    startTelescopeWith(testConfig(c), store);
+    Telescope.runInBatch(() => Telescope.dump('a'), batchId: 'x');
+    await Telescope.flush();
+    Telescope.runInBatch(() => Telescope.dump('z' * 8000), batchId: 'y');
+    await Telescope.flush();
+    IncomingEntry last = store.written.last;
+    String search = stateOf(last).searchText!;
+    expect(search.length, greaterThan(7000));
+    expect(
+      stateOf(last).size,
+      greaterThanOrEqualTo(
+        entryOverheadForTest +
+            2 * stateOf(last).json!.length +
+            2 * search.length,
+      ),
+    );
+  });
+
   test(
     'A10: a state read that started before a dashboard change is ignored',
     () async {

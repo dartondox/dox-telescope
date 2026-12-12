@@ -75,6 +75,17 @@ class AppRouter extends Router {
   }
 }
 
+class _TaggedEntry extends TelescopeEntry {
+  @override
+  EntryType get type => EntryType.event;
+
+  @override
+  List<String> get tags => <String>['vip', 'tier:gold'];
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{'summary': 'order'};
+}
+
 class _TypedEntry extends TelescopeEntry {
   final Map<String, String> map = <String, String>{'summary': 'typed'};
 
@@ -466,8 +477,8 @@ void main() {
     test(
       'finds a part of a tag, and an exact tag filter still works',
       () async {
-        // a word finds a part of a tag (the content has no "auth")
-        expect(await found(EntryType.request, 'AUTH'), <String>[boom.uuid]);
+        // a word finds the value of a tag, not its key
+        expect(await found(EntryType.request, 'AUTH'), isEmpty);
         expect(await found(EntryType.request, 'status:5*'), <String>[
           boom.uuid,
         ]);
@@ -485,7 +496,9 @@ void main() {
     test('every word must match', () async {
       expect(await found(EntryType.request, 'boom 500'), <String>[boom.uuid]);
       expect(await found(EntryType.request, 'boom login'), isEmpty);
-      expect(await store.count(EntryType.request, search: 'status'), 2);
+      // `status` is the key of a field and of a tag: no match
+      expect(await store.count(EntryType.request, search: 'status'), 0);
+      expect(await store.count(EntryType.request, search: '200'), 1);
     });
 
     test('% and _ match only themselves', () async {
@@ -640,11 +653,8 @@ void main() {
       expect(await found(EntryType.request, 'https://x'), isEmpty);
     });
 
-    test('a long search is cut', () {
-      expect(
-        SearchQuery.parse('a' * 1000).terms.single.value.length,
-        SearchQuery.maxLength,
-      );
+    test('a long search drops what does not fit', () {
+      expect(SearchQuery.parse('a' * 1000).terms, isEmpty);
       expect(
         SearchQuery.parse(List<String>.filled(20, 'w').join(' ')).terms,
         hasLength(SearchQuery.maxTerms),
@@ -1148,6 +1158,64 @@ void main() {
       expect(page.body, contains('class="tr-row d0 r-'));
       expect(page.body, matches(RegExp(r'of 11\d\d entries')));
       expect(page.body, contains('totals cover the shown'));
+    });
+  });
+
+  group('review 11', () {
+    test('L5: a NUL in the search does not break it', () async {
+      for (String q in <String>['x\u0000y', 'status:\u0000', 'a\ud800']) {
+        TestResponse page = await client.get(
+          '/telescope/requests?q=${Uri.encodeQueryComponent(q)}',
+        );
+        page.expectStatus(200);
+        expect(page.body, isNot(contains('search failed')), reason: q);
+      }
+    });
+
+    test('L2: any from gives a page, never a 5xx', () async {
+      (await client.get('/n/1')).expectStatus(200);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      Random r = Random(5);
+      List<String> froms = <String>[
+        '/telescope/../x',
+        '/telescope/./requests',
+        '/telescope/%2E%2E/x',
+        '/telescope/..%2Fx',
+        '/telescope/requests/../../etc',
+        '/telescope//requests',
+        '/telescope/%2F%2Fevil',
+        for (int i = 0; i < 300; i++)
+          '/telescope/${String.fromCharCodes(<int>[for (int k = 0; k < 1 + r.nextInt(30); k++) 0x20 + r.nextInt(95)])}',
+      ];
+      for (String from in froms) {
+        TestResponse page = await client.get(
+          '/telescope/requests/${req.uuid}?from=${Uri.encodeQueryComponent(from)}',
+        );
+        expect(page.status, lessThan(500), reason: from);
+      }
+      TestResponse dots = await client.get(
+        '/telescope/requests/${req.uuid}?from=${Uri.encodeQueryComponent('/telescope/../x')}',
+      );
+      expect(dots.body, contains('<a class="back" href="/telescope/requests"'));
+    });
+
+    test('M1: a word matches values only, tags included', () async {
+      (await client.get('/n/1')).expectStatus(200);
+      (await client.get('/posts/7')).expectStatus(500);
+      Telescope.runInBatch(() => Telescope.record(_TaggedEntry()));
+      await Telescope.flush();
+      TelescopeStore store = TelescopeStore(c);
+      // every request has a `status:NNN` tag: its key does not count
+      expect(await store.count(EntryType.request, search: 'status'), 0);
+      expect(await store.count(EntryType.request, search: '-status'), 2);
+      expect(await store.count(EntryType.request, search: '500'), 1);
+      // the value of a tag counts, also a tag with no key
+      expect(await store.count(EntryType.event, search: 'vip'), 1);
+      expect(await store.count(EntryType.event, search: 'gold'), 1);
+      expect(await store.count(EntryType.event, search: 'tier'), 0);
+      // a field term still reads the tag
+      expect(await store.count(EntryType.request, search: 'status:500'), 1);
     });
   });
 

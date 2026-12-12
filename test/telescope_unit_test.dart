@@ -360,6 +360,29 @@ void main() {
       expect(lines, <String>['Telescope: http://127.0.0.1:4100/telescope']);
     });
 
+    test('a second start of the providers adds no second callback', () async {
+      bool web = Dox().isWebServer;
+      addTearDown(() => Dox().isWebServer = web);
+      Dox().isWebServer = true;
+      int before = StartupNotice.registrations;
+      TelescopeConfig on = TelescopeConfig(enabled: true, authorize: allowAll);
+      expect(StartupNotice(on).listen(), isTrue);
+      expect(StartupNotice(on).listen(), isTrue);
+      expect(StartupNotice.registrations, before == 0 ? 1 : before);
+      expect(StartupNotice.registrations, lessThanOrEqualTo(1));
+      // the callback writes for the Telescope that runs, nothing when off
+      List<String> lines = <String>[];
+      void spy(LogEvent e) {
+        if ('${e.message}'.startsWith('Telescope')) lines.add('${e.message}');
+      }
+
+      Logger.listen(spy);
+      addTearDown(() => Logger.removeListener(spy));
+      await Telescope.stop();
+      StartupNotice.onStarted(Uri.parse('http://[::]:4100'));
+      expect(lines, isEmpty);
+    });
+
     test('off, or no web server: it does not listen', () {
       bool web = Dox().isWebServer;
       addTearDown(() => Dox().isWebServer = web);
