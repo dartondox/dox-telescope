@@ -122,7 +122,8 @@ class SearchQuery {
 
   static String _show(SearchTerm t) {
     String v = t.value;
-    bool quote = v.contains(RegExp(r'[\s,]'));
+    // quoted when the text would split or read as a field term
+    bool quote = v.contains(RegExp(r'[\s,:]'));
     String value = '${quote ? '"$v"' : v}${t.prefix ? '*' : ''}';
     return '${t.negate ? '-' : ''}${t.key == null ? '' : '${t.key}:'}$value';
   }

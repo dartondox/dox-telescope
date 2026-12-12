@@ -64,7 +64,8 @@ void main() {
           rows
               .firstWhere((StoredEntry r) => r.content['n'] == 2)
               .content['text'],
-          'nul \u0000 in',
+          // a NUL is stored as U+FFFD, so Postgres jsonb can read the row
+          'nul \uFFFD in',
         );
       });
 

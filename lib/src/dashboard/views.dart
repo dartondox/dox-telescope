@@ -845,6 +845,7 @@ class Views {
     required String tag,
     String search = '',
     int? total,
+    bool failed = false,
     required int page,
     required bool hasMore,
     required Map<String, int> families,
@@ -875,7 +876,12 @@ class Views {
       );
     }
     out.write('<section class="card">');
-    if (entries.isEmpty) {
+    if (failed) {
+      out.write(
+        '<div class="empty"><strong>The search failed</strong>'
+        'The database could not run it. Try other terms.</div>',
+      );
+    } else if (entries.isEmpty) {
       String what = <String>[
         if (search.isNotEmpty) '“$search”',
         if (tag.isNotEmpty) 'the tag $tag',

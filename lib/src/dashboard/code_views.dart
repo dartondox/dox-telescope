@@ -220,14 +220,75 @@ class TraceView {
   /// the most frames shown; the rest is counted
   static const int maxFrames = 200;
 
-  static final RegExp _vm = RegExp(r'^#(\d+)\s+(.+?)\s+\((.+)\)$');
-  static final RegExp _terse = RegExp(r'^(\S+)\s+(\d+(?::\d+)?)\s+(.+)$');
+  /// the most characters of one line that are read; the rest is cut
+  static const int maxLine = 1000;
+
+  /// [line] as its function and its place, or null. Plain scans, no
+  /// regex: a long hostile line costs one pass. Two forms:
+  /// `#3  fn (package:a/b.dart:1:2)` and `package:a/b.dart 1:2  fn`.
+  static (String, String)? parse(String line) {
+    if (line.startsWith('#')) {
+      int i = 1;
+      while (i < line.length && _isDigit(line.codeUnitAt(i))) {
+        i++;
+      }
+      if (i == 1 || i == line.length || !_isSpace(line.codeUnitAt(i))) {
+        return null;
+      }
+      String rest = line.substring(i).trim();
+      int open = rest.lastIndexOf(' (');
+      if (!rest.endsWith(')') || open <= 0) return null;
+      String fn = rest.substring(0, open).trim();
+      String at = rest.substring(open + 2, rest.length - 1);
+      return fn.isEmpty || at.isEmpty ? null : (fn, at);
+    }
+    int a = _nextSpace(line, 0);
+    if (a <= 0 || a == line.length) return null;
+    int b = _skipSpaces(line, a);
+    int c = _nextSpace(line, b);
+    String place = line.substring(b, c);
+    if (!_isLineCol(place)) return null;
+    String fn = line.substring(_skipSpaces(line, c)).trim();
+    return fn.isEmpty ? null : (fn, '${line.substring(0, a)} $place');
+  }
+
+  static bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
+
+  static bool _isSpace(int c) => c == 0x20 || c == 0x09;
+
+  static int _nextSpace(String s, int from) {
+    int i = from;
+    while (i < s.length && !_isSpace(s.codeUnitAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  static int _skipSpaces(String s, int from) {
+    int i = from;
+    while (i < s.length && _isSpace(s.codeUnitAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  /// `12` or `12:5`
+  static bool _isLineCol(String s) {
+    int colon = s.indexOf(':');
+    String line = colon < 0 ? s : s.substring(0, colon);
+    String col = colon < 0 ? '0' : s.substring(colon + 1);
+    return line.isNotEmpty &&
+        col.isNotEmpty &&
+        line.codeUnits.every(_isDigit) &&
+        col.codeUnits.every(_isDigit);
+  }
 
   static String render(String trace, {String? appPackage}) {
     String? app = appPackage ?? rootPackage;
     List<String> lines = <String>[
       for (String l in trace.split('\n'))
-        if (l.trim().isNotEmpty) l.trim(),
+        if (l.trim().isNotEmpty)
+          l.length > maxLine ? '${l.substring(0, maxLine).trim()}…' : l.trim(),
     ];
     if (lines.isEmpty) return '<p class="note">No stack trace.</p>';
     StringBuffer out = StringBuffer('<ol class="frames">');
@@ -243,15 +304,8 @@ class TraceView {
       gap = false;
       String fn = line;
       String at = '';
-      RegExpMatch? vm = _vm.firstMatch(line);
-      RegExpMatch? terse = vm == null ? _terse.firstMatch(line) : null;
-      if (vm != null) {
-        fn = vm.group(2)!;
-        at = vm.group(3)!;
-      } else if (terse != null) {
-        fn = terse.group(3)!;
-        at = '${terse.group(1)} ${terse.group(2)}';
-      }
+      (String, String)? frame = parse(line);
+      if (frame != null) (fn, at) = frame;
       String kind = kindOf(at.isEmpty ? line : at, app);
       out.write(
         '<li class="$kind"><span class="i num">${i++}</span><span>'

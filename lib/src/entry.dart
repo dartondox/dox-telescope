@@ -88,7 +88,9 @@ class IncomingEntry {
     this.familyHash,
     String? batchId,
     DateTime? createdAt,
+    Map<String, Object?>? times,
   }) : _state = EntryState(content),
+       times = times ?? const <String, Object?>{},
        tags = tags ?? <String>[],
        batchId = batchId ?? '',
        uuid = newEntryId(),
@@ -97,6 +99,10 @@ class IncomingEntry {
   final EntryState _state;
 
   final EntryType type;
+
+  /// the times of the timeline (`start_us`, `duration_us`). They are
+  /// stored with the content, after its cut, so a cut never drops them.
+  final Map<String, Object?> times;
 
   /// The data of the entry. A filter and a tagger get it before
   /// Telescope hides the secrets in it.

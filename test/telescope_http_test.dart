@@ -18,6 +18,7 @@ class AppRouter extends Router {
     Route.get('posts/{id}', postThenThrow);
     Route.get('n/{n}', one);
     Route.post('echo', echo);
+    Route.get('big', big);
     Route.get('echo/{v}', echoParam);
     Route.get('log', log);
     Route.get('dup', dup);
@@ -44,6 +45,15 @@ class AppRouter extends Router {
 
   Map<String, dynamic> echo(DoxRequest req) => req.all();
 
+  /// a query, then an answer far over `maxEntryBytes`
+  Future<List<Map<String, Object>>> big(DoxRequest req) async {
+    await QueryBuilder.table('items').where('id', 1).get();
+    return <Map<String, Object>>[
+      for (int i = 0; i < 2000; i++)
+        <String, Object>{'id': i, 'name': 'item number $i of the big list'},
+    ];
+  }
+
   Future<String> echoParam(DoxRequest req, String v) async {
     await QueryBuilder.table('items').where('name', v).get();
     return v;
@@ -54,6 +64,16 @@ class AppRouter extends Router {
     Telescope.dump(<String, Object>{'a': 1, 'token': 't'});
     return 'logged';
   }
+}
+
+class _TypedEntry extends TelescopeEntry {
+  final Map<String, String> map = <String, String>{'summary': 'typed'};
+
+  @override
+  EntryType get type => EntryType.event;
+
+  @override
+  Map<String, Object?> toJson() => map;
 }
 
 void main() {
@@ -692,6 +712,188 @@ void main() {
     TestResponse qp = await client.get('/telescope/queries/${q.uuid}');
     expect(qp.body, contains('/telescope/requests/${req.uuid}#timeline'));
     expect(qp.body, isNot(contains('id="timeline"')));
+  });
+
+  group('review 8', () {
+    test('M1: a NUL in a key or a value never breaks a search', () async {
+      // the hook path: a NUL in a payload value and in a key
+      (await client.post(
+        '/echo',
+        body: <String, Object>{'email': 'nul\u0000x', 'k\u0000ey': 'v'},
+        headers: <String, String>{'content-type': 'application/json'},
+      )).expectStatus(200);
+      await Telescope.flush();
+      TelescopeStore store = TelescopeStore(c);
+      // rows written before the fix: a NUL escape already in the JSON,
+      // next to an escaped backslash that must stay as it is
+      await store.insert(<IncomingEntry>[
+        IncomingEntry(EntryType.request, <String, Object?>{
+          'status': 500,
+          'payload': <String, Object?>{
+            'a': 'x\u0000\u0000y',
+            'b\u0000': r'\u0000 is text',
+          },
+        }),
+      ]);
+      for (String q in <String>['status:500', 'status:200', 'payload.a:x']) {
+        TestResponse page = await client.get(
+          '/telescope/requests?q=${Uri.encodeQueryComponent(q)}',
+        );
+        page.expectStatus(200);
+        expect(page.body, isNot(contains('search failed')), reason: q);
+      }
+      expect(await store.count(EntryType.request, search: 'status:500'), 1);
+      expect(await store.count(EntryType.request, search: 'status:200'), 1);
+      // the hook stored no NUL at all
+      StoredEntry echo = (await store.list(
+        EntryType.request,
+        search: 'status:200',
+      )).single;
+      String raw = '${echo.content}';
+      expect(raw, isNot(contains('\u0000')));
+      expect(raw, contains('nul�x'));
+      expect(raw, contains('k�ey'));
+    });
+
+    test('L3: a typed map from toJson is stored and stays as it was', () async {
+      _TypedEntry entry = _TypedEntry();
+      Telescope.runInBatch(() => Telescope.record(entry));
+      await Telescope.flush();
+      StoredEntry e = (await stored(c, EntryType.event)).single;
+      expect(e.content['summary'], 'typed');
+      expect(e.content['start_us'], isA<int>());
+      expect(entry.map.keys, <String>['summary']);
+    });
+
+    test('L4: the request starts before its first query', () async {
+      (await client.get('/posts/7')).expectStatus(500);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      List<StoredEntry> queries = await stored(c, EntryType.query);
+      int start = req.content['start_us']! as int;
+      for (StoredEntry q in queries) {
+        expect(start, lessThanOrEqualTo(q.content['start_us']! as int));
+        expect(
+          start + (req.content['duration_us']! as int),
+          greaterThanOrEqualTo(q.content['start_us']! as int),
+        );
+      }
+    });
+
+    test('L6: a list index in a field key works on every database', () async {
+      TelescopeStore store = TelescopeStore(c);
+      await store.insert(<IncomingEntry>[
+        IncomingEntry(EntryType.request, <String, Object?>{
+          'payload': <String, Object?>{
+            'items': <Object?>[
+              <String, Object?>{'id': 5},
+              <String, Object?>{'id': 7},
+            ],
+            'null': 'nullkey',
+          },
+        }),
+      ]);
+      expect(
+        await store.count(EntryType.request, search: 'payload.items.0.id:5'),
+        1,
+      );
+      expect(
+        await store.count(EntryType.request, search: 'payload.items.1.id:7'),
+        1,
+      );
+      expect(
+        await store.count(EntryType.request, search: 'payload.items.0.id:7'),
+        0,
+      );
+      expect(
+        await store.count(EntryType.request, search: 'payload.null:nullkey'),
+        1,
+      );
+      expect(
+        TelescopeStore.jsonPath(<String>['items', '0', 'id']),
+        r'$."items"[0]."id"',
+      );
+      expect(TelescopeStore.pgPath(<String>['a', 'null']), '{"a","null"}');
+    });
+
+    test('L7: a quoted word with a colon stays one word', () async {
+      SearchQuery q = SearchQuery.parse(
+        '"status:500" path:"/a:b" url:https://x',
+      );
+      expect(q.terms[0].key, isNull);
+      expect(q.terms[0].value, 'status:500');
+      expect(q.toString(), '"status:500" path:"/a:b" url:"https://x"');
+      SearchQuery again = SearchQuery.parse(q.toString());
+      expect(
+        '${again.terms.map((SearchTerm t) => '${t.key}|${t.value}')}',
+        '${q.terms.map((SearchTerm t) => '${t.key}|${t.value}')}',
+      );
+      await TelescopeStore(c).insert(<IncomingEntry>[
+        IncomingEntry(EntryType.request, <String, Object?>{
+          'status': 200,
+          'note': 'status:500',
+        }),
+      ]);
+      TestResponse page = await client.get(
+        '/telescope/requests?q=${Uri.encodeQueryComponent('"status:500"')}',
+      );
+      expect(page.body, contains('<strong>1</strong> match'));
+      expect(page.body, contains('value="&quot;status:500&quot;"'));
+    });
+
+    test('L8: * is a prefix for text fields too', () async {
+      TelescopeStore store = TelescopeStore(c);
+      await store.insert(<IncomingEntry>[
+        IncomingEntry(EntryType.request, <String, Object?>{'method': 'GET'}),
+      ]);
+      expect(await store.count(EntryType.request, search: 'method:ge*'), 1);
+      expect(await store.count(EntryType.request, search: 'method:et*'), 0);
+      expect(await store.count(EntryType.request, search: 'method:et'), 1);
+    });
+
+    test('L10: back with a control character goes to the list', () async {
+      for (String path in <String>[
+        '/telescope/theme/dark?back=/telescope/%0d%0aX:1',
+        '/telescope/theme/light?back=/telescope/a%00b',
+      ]) {
+        TestResponse res = await client.get(path);
+        res.expectStatus(303);
+        expect(res.header('location'), '/telescope/requests');
+      }
+      expect(await stored(c, EntryType.exception), isEmpty);
+    });
+
+    test('M1b: a database error shows a plain failed state', () async {
+      // a row that is no JSON at all: every JSON function refuses it
+      await QueryBuilder.table('telescope_entries')
+          .withConnection(c)
+          .insertMany(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'uuid': 'broken0000000000000000000000000a',
+              'batch_id': 'b',
+              'type': 'requests',
+              'content': 'not json',
+              'created_at': DateTime.now().toUtc(),
+            },
+          ]);
+      TestResponse page = await client.get('/telescope/requests?q=status:500');
+      page.expectStatus(200);
+      expect(page.body, contains('The search failed'));
+      expect(page.body, isNot(matches(RegExp(r'\w+Exception[(:]'))));
+      expect(page.body, isNot(contains('SELECT')));
+      expect(page.body, isNot(contains('json')));
+    });
+
+    test('M2: a cut entry keeps its times and its timeline', () async {
+      (await client.get('/big')).expectStatus(200);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      expect(req.content['start_us'], isA<int>());
+      expect(req.content['duration_us'], isA<int>());
+      TestResponse page = await client.get('/telescope/requests/${req.uuid}');
+      expect(page.body, contains('id="timeline"'));
+      expect(page.body, contains('class="tl-row root"'));
+    });
   });
 
   test('Telescope does not record itself, nor ignored paths', () async {

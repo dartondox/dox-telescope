@@ -198,7 +198,9 @@ class TelescopeStore {
           'batch_id': fitId(e.batchId),
           'family_hash': e.familyHash == null ? null : fitId(e.familyHash!),
           'type': e.type.slug,
-          'content': stateOf(e).json ?? encoder.convert(e.content),
+          'content':
+              stateOf(e).json ??
+              encoder.convert(<String, Object?>{...e.content, ...e.times}),
           'created_at': e.createdAt.toUtc(),
         },
     ]);
@@ -308,33 +310,39 @@ class TelescopeStore {
   });
 
   /// the newest entries of [type], [perPage] a page. With [tag] only
-  /// the entries that have it; with [search] only the entries that
-  /// match it (see [searchWords]).
+  /// the entries that have it; with [query] (or the text [search], when
+  /// there is no [query]) only the entries that match it.
   Future<List<StoredEntry>> list(
     EntryType type, {
     String? tag,
     String? search,
+    SearchQuery? query,
     int page = 1,
     int perPage = 50,
   }) => _own(() async {
-    List<Map<String, dynamic>> rows = await _filtered(type, tag, search)
-        .orderBy('sequence', 'desc')
-        .offset((page - 1) * perPage)
-        .limit(perPage)
-        .get();
+    List<Map<String, dynamic>> rows =
+        await _filtered(type, tag, query ?? SearchQuery.parse(search))
+            .orderBy('sequence', 'desc')
+            .offset((page - 1) * perPage)
+            .limit(perPage)
+            .get();
     return rows.map(StoredEntry.new).toList();
   });
 
   /// how many entries [list] finds on all its pages
-  Future<int> count(EntryType type, {String? tag, String? search}) =>
-      _own(() async {
-        Map<String, dynamic>? row = await _filtered(
-          type,
-          tag,
-          search,
-        ).selectRaw('COUNT(*) AS total').first();
-        return int.parse('${row?['total'] ?? 0}');
-      });
+  Future<int> count(
+    EntryType type, {
+    String? tag,
+    String? search,
+    SearchQuery? query,
+  }) => _own(() async {
+    Map<String, dynamic>? row = await _filtered(
+      type,
+      tag,
+      query ?? SearchQuery.parse(search),
+    ).selectRaw('COUNT(*) AS total').first();
+    return int.parse('${row?['total'] ?? 0}');
+  });
 
   /// [text] as a LIKE pattern that matches it literally, with `%`
   /// around it unless [exact]
@@ -389,7 +397,7 @@ class TelescopeStore {
   QueryBuilder<Map<String, dynamic>> _filtered(
     EntryType type,
     String? tag,
-    String? search,
+    SearchQuery search,
   ) {
     QueryBuilder<Map<String, dynamic>> q = table(TelescopeTables.entries)
         .where('type', type.slug);
@@ -400,7 +408,7 @@ class TelescopeStore {
         <String, dynamic>{'tag': tag},
       );
     }
-    List<SearchTerm> terms = SearchQuery.parse(search).terms;
+    List<SearchTerm> terms = search.terms;
     for (int i = 0; i < terms.length; i++) {
       Map<String, dynamic> values = <String, dynamic>{};
       String cond = terms[i].key == null
@@ -428,9 +436,27 @@ class TelescopeStore {
         "WHERE LOWER(tag) LIKE @${n}c ESCAPE '!'))";
   }
 
-  /// [segments] as a JSON path for MySQL and SQLite: `$."a"."b"`
+  /// [segments] as a JSON path for MySQL and SQLite: `$."a"."b"`. An
+  /// all-digit part is an array index (`items.0.id` is
+  /// `$."items"[0]."id"`), like Postgres reads it.
   static String jsonPath(List<String> segments) =>
-      '\$${segments.map((String s) => '."$s"').join()}';
+      '\$${segments.map((String s) => _digits.hasMatch(s) ? '[$s]' : '."$s"').join()}';
+
+  static final RegExp _digits = RegExp(r'^[0-9]+$');
+
+  /// [segments] as a Postgres text array: each part quoted, so `null` is
+  /// a key and not an SQL NULL
+  static String pgPath(List<String> segments) =>
+      '{${segments.map((String s) => '"$s"').join(',')}}';
+
+  /// The regex and the replacement that turn a `\u0000` escape in the
+  /// JSON text into `�`, so `jsonb` reads a row that was stored
+  /// before NULs were replaced. The escape must follow an even run of
+  /// backslashes: in `\\u0000` (the text `\u0000`) the backslash is
+  /// escaped and nothing changes. Run twice: one pass skips a NUL right
+  /// after another.
+  static const String nulEscape = r'((?:^|[^\\])(?:\\\\)*)\\u0000';
+  static const String nulReplace = r'\1\\ufffd';
 
   /// `key:value`: the tag `key:value` (or one that starts with it, for
   /// `key:value*`), or a content field `key` (or an alias of it) that
@@ -468,11 +494,14 @@ class TelescopeStore {
       String Function() isNumber;
       switch (_driver) {
         case Driver.postgres:
-          String path = '{${segments.join(',')}}';
-          text = () =>
-              'CAST(content AS jsonb) #>> CAST(${bind(path)} AS text[])';
+          String path = pgPath(segments);
+          String fixNul(String inner) =>
+              'regexp_replace($inner, ${bind(nulEscape)}, '
+              "${bind(nulReplace)}, 'g')";
+          String jsonb() => 'CAST(${fixNul(fixNul('content'))} AS jsonb)';
+          text = () => '${jsonb()} #>> CAST(${bind(path)} AS text[])';
           isNumber = () =>
-              'jsonb_typeof(CAST(content AS jsonb) #> '
+              'jsonb_typeof(${jsonb()} #> '
               "CAST(${bind(path)} AS text[])) = 'number'";
         case Driver.mysql:
           String path = jsonPath(segments);
@@ -495,7 +524,9 @@ class TelescopeStore {
           : 'LOWER(${text()}) = ${bind(value)}';
       parts.add(
         '(CASE WHEN ${isNumber()} THEN ($numberMatch) '
-        "ELSE (LOWER(${text()}) LIKE ${bind(part)} ESCAPE '!') END)",
+        // a text: any part of it, or its start with `*`
+        'ELSE (LOWER(${text()}) LIKE ${bind(t.prefix ? start : part)} '
+        "ESCAPE '!') END)",
       );
     }
     return '(${parts.join(' OR ')})';

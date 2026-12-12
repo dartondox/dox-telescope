@@ -68,9 +68,12 @@ The search box finds the entries of the list page that you are on. Write one or 
 | `status:500` | The tag `status:500`, or the field `status` with the value. A number must be the full value. Text can be a part of the value. |
 | `status:5*` | The tag or the field that starts with `5`. |
 | `headers.accept:json` | A field in a field. |
+| `payload.items.0.id:5` | A field in an item of a list. A part with only digits is the position in the list, starting at 0. |
 | `-status:200` | The entries that do not match the term. |
 
 Some keys have a second name. On the requests page, `path` and `url` find the `uri` field. On the cache page, `action` finds the `type` field. A key that is not a field of the entry finds only tags. The search uses the stored values, so a hidden value (`********`) stays hidden. The `?` button shows examples. Click a tag, a method, a status or a route on an entry page to search for it.
+
+On SQLite, the search ignores the case of the letters A to Z only. On SQLite, `ü` does not find `Ü`. Postgres and MySQL ignore the case of all letters.
 
 The page of a request shows its queries, logs, exceptions, cache calls, models, emails and the jobs that it dispatched. A query that runs two times in one request has the mark `duplicate`. A slow query has the mark `slow`.
 

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:dox_telescope/dox_telescope.dart';
 import 'package:dox_telescope/src/dashboard/timeline.dart';
 import 'package:dox_telescope/src/store.dart';
-import 'package:dox_telescope/src/telescope.dart' show withTimes;
+import 'package:dox_telescope/src/telescope.dart' show timesOf;
 import 'package:test/test.dart';
 
 int _seq = 0;
@@ -31,21 +31,21 @@ TimelineItem bar(int start, int? duration, [EntryType t = EntryType.query]) =>
     );
 
 void main() {
-  group('withTimes', () {
+  group('timesOf', () {
     test('a duration gives the start as the end minus it', () {
       DateTime end = DateTime.fromMicrosecondsSinceEpoch(10000000, isUtc: true);
-      Map<String, Object?> c = withTimes(EntryType.query, <String, Object?>{
+      Map<String, Object?> c = timesOf(EntryType.query, <String, Object?>{
         'time': 2.5,
       }, end);
       expect(c['start_us'], 10000000 - 2500);
       expect(c['duration_us'], 2500);
-      Map<String, Object?> log = withTimes(EntryType.log, <String, Object?>{
+      Map<String, Object?> log = timesOf(EntryType.log, <String, Object?>{
         'message': 'x',
       }, end);
       expect(log['start_us'], 10000000);
       expect(log.containsKey('duration_us'), isFalse);
       // a map that can not change is copied
-      Map<String, Object?> fixed = withTimes(
+      Map<String, Object?> fixed = timesOf(
         EntryType.redis,
         const <String, Object?>{'time': 1},
         end,
@@ -54,7 +54,7 @@ void main() {
     });
 
     test('a pending job has no duration', () {
-      Map<String, Object?> c = withTimes(EntryType.job, <String, Object?>{
+      Map<String, Object?> c = timesOf(EntryType.job, <String, Object?>{
         'status': 'pending',
         'duration': null,
       }, DateTime.utc(2026));

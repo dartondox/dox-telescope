@@ -138,6 +138,31 @@ void main() {
       expect(html, contains('${500 - TraceView.maxFrames} more lines'));
     });
 
+    test('long hostile lines finish fast', () {
+      Stopwatch watch = Stopwatch()..start();
+      for (String line in <String>[
+        '#0 ${' ' * 16000}x',
+        '#0 ${' (' * 8000}',
+        '#0 f${' (' * 8000})',
+        'a ${' ' * 16000}1:2',
+        '${'x' * 1000000} 1:2 f',
+      ]) {
+        String html = TraceView.render(line);
+        expect(html, contains('<ol class="frames">'));
+      }
+      expect(watch.elapsedMilliseconds, lessThan(500));
+      // a usual frame still parses
+      expect(TraceView.parse('#12     Foo.bar (package:a/b.dart:1:2)'), (
+        'Foo.bar',
+        'package:a/b.dart:1:2',
+      ));
+      expect(TraceView.parse('package:a/b.dart 10:3   Foo.bar'), (
+        'Foo.bar',
+        'package:a/b.dart 10:3',
+      ));
+      expect(TraceView.parse('#0 nothing here'), isNull);
+    });
+
     test('an empty trace says so', () {
       expect(TraceView.render(''), contains('No stack trace'));
     });

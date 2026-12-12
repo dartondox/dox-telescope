@@ -72,19 +72,26 @@ class TelescopeDashboard {
     EntryType? type = EntryType.fromSlug('${req.param['type']}');
     if (type == null) return _notFound(req);
     String tag = fitTag('${req.input('tag') ?? ''}'.trim());
-    String search = SearchQuery.parse('${req.input('q') ?? ''}').toString();
+    // parsed once: the store gets the terms, the page their text
+    SearchQuery query = SearchQuery.parse('${req.input('q') ?? ''}');
+    String search = query.toString();
     int page = req.integer('page', 1).clamp(1, 100000);
     bool live = req.input('live') == '1';
-    List<StoredEntry> entries = await _store.list(
-      type,
-      tag: tag,
-      search: search,
-      page: page,
-    );
     bool filtered = tag.isNotEmpty || search.isNotEmpty;
-    int? total = filtered
-        ? await _store.count(type, tag: tag, search: search)
-        : null;
+    List<StoredEntry> entries;
+    int? total;
+    bool failed = false;
+    try {
+      entries = await _store.list(type, tag: tag, query: query, page: page);
+      total = filtered
+          ? await _store.count(type, tag: tag, query: query)
+          : null;
+    } catch (_) {
+      // a database error is never a 500 page, and never shown
+      entries = <StoredEntry>[];
+      total = 0;
+      failed = true;
+    }
     Map<String, int> families = type == EntryType.exception
         ? await _store.familyCounts(<String>[
             for (StoredEntry e in entries) ?e.familyHash,
@@ -110,6 +117,7 @@ class TelescopeDashboard {
           tag: tag,
           search: search,
           total: total,
+          failed: failed,
           page: page,
           hasMore: entries.length == perPage,
           families: families,
@@ -215,7 +223,9 @@ class TelescopeDashboard {
   /// back to a dashboard page, never to another site
   String _back(DoxRequest req) {
     String to = '${req.input('back') ?? ''}';
-    return to.startsWith('$base/') && !to.startsWith('//')
+    // a control character (eg. CR LF) can not go in a header
+    bool control = to.codeUnits.any((int c) => c < 0x20 || c == 0x7f);
+    return to.startsWith('$base/') && !to.startsWith('//') && !control
         ? to
         : '$base/requests';
   }

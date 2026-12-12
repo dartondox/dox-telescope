@@ -63,13 +63,19 @@ class Shaper {
   String json = '{}';
 
   /// the safe copy of [content]. Its JSON ([json]) is never longer than
-  /// [maxEntryBytes] UTF-8 bytes; [used] is its real size.
-  Map<String, Object?> shape(Map<String, Object?> content) {
-    _left = maxEntryBytes;
+  /// [maxEntryBytes] UTF-8 bytes; [used] is its real size. [pinned] (a
+  /// few small values, like the times of the timeline) is added after
+  /// the cut: a cut never drops it, also not the cut of the whole entry.
+  Map<String, Object?> shape(
+    Map<String, Object?> content, {
+    Map<String, Object?> pinned = const <String, Object?>{},
+  }) {
+    JsonEncoder encoder = const JsonEncoder();
+    int pinnedBytes = pinned.isEmpty ? 0 : utf8Length(encoder.convert(pinned));
+    _left = maxEntryBytes - pinnedBytes;
     rawBytes = 0;
     truncated = false;
-    Map<String, Object?> out = _map(content, 0);
-    JsonEncoder encoder = const JsonEncoder();
+    Map<String, Object?> out = _map(content, 0)..addAll(pinned);
     String text = encoder.convert(out);
     int size = utf8Length(text);
     if (size <= maxEntryBytes) {
@@ -79,10 +85,11 @@ class Shaper {
     }
     // the estimate was too low: keep a preview. It is escaped again in
     // the JSON, so cut until the encoded result fits.
-    int room = maxEntryBytes - 64;
+    int room = maxEntryBytes - 64 - pinnedBytes;
     while (true) {
       Map<String, Object?> cut = <String, Object?>{
         'truncated': true,
+        ...pinned,
         'preview': cutBytes(text, room < 0 ? 0 : room),
       };
       String encoded = encoder.convert(cut);
@@ -126,7 +133,13 @@ class Shaper {
     return _text('$value');
   }
 
-  String _text(String text) {
+  /// [text] with no NUL: Postgres `jsonb` refuses `\u0000`, so a NUL
+  /// is stored as U+FFFD on every database
+  static String noNul(String text) =>
+      text.contains('\u0000') ? text.replaceAll('\u0000', '\uFFFD') : text;
+
+  String _text(String raw) {
+    String text = noNul(raw);
     int room = _left < maxValueBytes ? _left : maxValueBytes;
     String out = cutBytes(text, room < 0 ? 0 : room);
     _left -= utf8Length(out) + 3;
@@ -144,7 +157,7 @@ class Shaper {
         break;
       }
       seen++;
-      String key = '${e.key}';
+      String key = noNul('${e.key}');
       rawBytes += 2 * key.length + 32;
       _left -= utf8Length(key) + 4;
       String lower = key.toLowerCase();
