@@ -1161,6 +1161,33 @@ void main() {
     });
   });
 
+  group('review 12', () {
+    test('a from that is no list falls back', () async {
+      (await client.get('/n/1')).expectStatus(200);
+      await Telescope.flush();
+      StoredEntry req = (await stored(c, EntryType.request)).single;
+      for (String from in <String>[
+        '/telescope/theme/dark',
+        '/telescope/monitoring',
+        '/telescope/requests/${req.uuid}',
+        '/telescope/nothing',
+      ]) {
+        TestResponse page = await client.get(
+          '/telescope/requests/${req.uuid}?from=${Uri.encodeQueryComponent(from)}',
+        );
+        expect(
+          page.body,
+          contains('<a class="back" href="/telescope/requests"'),
+          reason: from,
+        );
+      }
+      TestResponse ok = await client.get(
+        '/telescope/requests/${req.uuid}?from=${Uri.encodeQueryComponent('/telescope/queries?q=x')}',
+      );
+      expect(ok.body, contains('<span>Back to queries</span>'));
+    });
+  });
+
   group('review 11', () {
     test('L5: a NUL in the search does not break it', () async {
       for (String q in <String>['x\u0000y', 'status:\u0000', 'a\ud800']) {

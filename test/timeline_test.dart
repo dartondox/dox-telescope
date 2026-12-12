@@ -260,6 +260,12 @@ void main() {
       }
       // no style grows with the rows
       expect(html, isNot(contains('<style>')));
+      // the panes dock in the grid of the rows: only the row count
+      expect(
+        html,
+        matches(RegExp(r'<div class="tr-rows" style="--rows:\d+">')),
+      );
+      expect(RegExp('class="pn-in"').allMatches(html), hasLength(7));
       // each row is the label of its own radio; no row is a link
       List<RegExpMatch> rows = RegExp(
         r'<label class="tr-row d\d r-([A-Za-z0-9_-]+)[^"]*" for="sel-([^"]+)"',

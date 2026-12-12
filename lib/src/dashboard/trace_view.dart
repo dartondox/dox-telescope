@@ -370,14 +370,17 @@ class TraceExplorer {
     }
     out.write(_flags(all, groupIds, ids, root));
     out.write(_filterBar(rest));
+    // one grid: the axis and the rows in the first column; a selected
+    // pane fills the second column next to all rows. --rows: the most
+    // rows, so a pane can span them (a number, no generated rule)
     out.write('<div class="tr-main"><div class="tr-wf">');
+    out.write('<div class="tr-rows" style="--rows:${drawn + 3}">');
     out.write(_axis(layout));
-    out.write('<div class="tr-rows">');
-    out.write('<div class="tr-grid" aria-hidden="true">');
+    out.write('<div class="tr-grid" aria-hidden="true"><div class="tr-gl">');
     for (int t in layout.ticks()) {
       out.write('<i style="left:${_pct(t * 100 / layout.totalUs)}"></i>');
     }
-    out.write('</div>');
+    out.write('</div></div>');
     out.write(wf);
     if (rows.isEmpty) {
       out.write(
@@ -818,14 +821,14 @@ class TraceExplorer {
     var (String op, String desc) = _labelOf(e);
     TimelineSpot s = layout.spot(i);
     StringBuffer out = StringBuffer(
-      '<div class="pane p-$id" role="region" aria-label="Span details">',
+      '<div class="pane p-$id" role="region" aria-label="Span details"><div class="pn-in">',
     );
     out.write(
       _paneHead(id, e, op, desc, layout, i.durationUs, s.offsetUs, _href(e)),
     );
     out.write('<div class="pn-body">');
     out.write(_body(e, all, ids));
-    out.write('</div></div>');
+    out.write('</div></div></div>');
     return out.toString();
   }
 
@@ -989,7 +992,7 @@ class TraceExplorer {
     var (String op, String desc) = _labelOf(r.first.entry);
     TimelineSpot s = layout.spot(r.first);
     StringBuffer out = StringBuffer(
-      '<div class="pane p-$gid" role="region" aria-label="Span details">',
+      '<div class="pane p-$gid" role="region" aria-label="Span details"><div class="pn-in">',
     );
     out.write(
       _paneHead(
@@ -1019,7 +1022,7 @@ class TraceExplorer {
         '<span class="num">${Html.esc(durationText(i.durationUs ?? 0))}</span></li>',
       );
     }
-    out.write('</ol></div></div>');
+    out.write('</ol></div></div></div>');
     return out.toString();
   }
 }

@@ -83,7 +83,7 @@ The search box finds the entries of the list page that you are on. Write one or 
 
 Some keys have a second name. On the requests page, `path` and `url` find the `uri` field. On the cache page, `action` finds the `type` field. A key that is not a field of the entry finds only tags. The search uses the stored values, so a hidden value (`********`) stays hidden. The `?` button shows examples. Click a tag, a method, a status or a route on an entry page to search for it.
 
-A word ignores the case of all letters on all databases. A `key:value` term also ignores the case of all letters on Postgres and MySQL. On SQLite, it ignores the case of the letters A to Z only: there, `name:ü` does not find `Ü`.
+A word reads the first 16,000 characters of the values of an entry. The values of the tags of an entry are always part of a word search. A word ignores the case of all letters on all databases. A `key:value` term also ignores the case of all letters on Postgres and MySQL. On SQLite, it ignores the case of the letters A to Z only: there, `name:ü` does not find `Ü`.
 
 The page of a request shows its queries, logs, exceptions, cache calls, models, emails and the jobs that it dispatched. A query that runs two times in one request has the mark `duplicate`. A slow query has the mark `slow`.
 

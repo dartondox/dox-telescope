@@ -62,10 +62,19 @@ class SearchQuery {
     // no text a database refuses: NUL, a lone surrogate, a control
     // character (they become a space or U+FFFD)
     String text = input ?? '';
-    if (text.length > maxRawLength) text = text.substring(0, maxRawLength);
-    text = Shaper.safeText(
-      text.replaceAll(RegExp('[\\x01-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]'), ' '),
-    );
+    if (text.length > maxRawLength) {
+      // a term the cut runs through is dropped, not searched shorter
+      bool inTerm = !_isSeparator(text.codeUnitAt(maxRawLength));
+      text = text.substring(0, maxRawLength);
+      if (inTerm) {
+        int last = text.length - 1;
+        while (last >= 0 && !_isSeparator(text.codeUnitAt(last))) {
+          last--;
+        }
+        text = last < 0 ? '' : text.substring(0, last);
+      }
+    }
+    text = Shaper.safeText(text.replaceAll(RegExp('[\\x01-\\x1f\\x7f]'), ' '));
     List<SearchTerm> terms = <SearchTerm>[];
     int i = 0;
     while (i < text.length && terms.length < maxTerms) {

@@ -151,6 +151,8 @@ class TelescopeDashboard {
     bool known = TraceExplorer.filters.any(((String, String) f) => f.$1 == tl);
     // the list the user came from: the back link goes there
     String from = safeLocal('${req.input('from') ?? ''}', base, '');
+    // only a list of a type: not an entry, the theme or monitoring
+    if (_listType(from) == null) from = '';
     Views v = await _views(req, traceFilter: known ? tl : '', from: from);
     String here = '$base/${type.slug}';
     String title =
@@ -244,7 +246,7 @@ class TelescopeDashboard {
     String path = Uri.tryParse(from)?.path ?? '';
     if (!path.startsWith('$base/')) return null;
     List<String> parts = path.substring(base.length).split('/');
-    return parts.length > 1 ? EntryType.fromSlug(parts[1]) : null;
+    return parts.length == 2 ? EntryType.fromSlug(parts[1]) : null;
   }
 
   static DateTime? _lastFailureLog;
@@ -269,7 +271,10 @@ class TelescopeDashboard {
   static String safeLocal(String to, String base, String fallback) {
     // only printable ASCII: a header takes nothing else (a browser sends
     // other characters percent-encoded)
-    bool control = to.codeUnits.any((int c) => c < 0x20 || c > 0x7e);
+    // a backslash too: a browser reads `/\\evil.com` as another site
+    bool control = to.codeUnits.any(
+      (int c) => c < 0x20 || c > 0x7e || c == 0x5c,
+    );
     if (!to.startsWith('$base/') ||
         to.startsWith('//') ||
         control ||

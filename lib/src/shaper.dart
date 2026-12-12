@@ -100,6 +100,8 @@ class Shaper {
       if (bytes <= maxEntryBytes || room <= 0) {
         truncated = true;
         json = encoded;
+        // the page shows only the preview: so does the search
+        searchText = valuesText(cut);
         _left = maxEntryBytes - bytes;
         return cut;
       }

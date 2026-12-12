@@ -180,4 +180,17 @@ void main() {
       <String>['a', 'b', 'c'],
     );
   });
+
+  test('review 12: quotes with line breaks, and a term at the raw cut', () {
+    SearchQuery q = SearchQuery.parse('"x1\ny2"');
+    expect(q.terms.single.value, 'x1 y2');
+    expect(SearchQuery.parse(q.toString()).terms.single.value, 'x1 y2');
+    // the cut runs through "hello": it is dropped, not searched as "hel"
+    expect(SearchQuery.parse('${'a' * 1995} hello').terms, isEmpty);
+    expect(
+      SearchQuery.parse('ok ${'a' * 1994} hello').terms
+          .map((SearchTerm t) => t.value),
+      <String>['ok'],
+    );
+  });
 }

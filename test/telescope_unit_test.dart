@@ -10,6 +10,7 @@ import 'package:dox_telescope/src/store.dart';
 import 'package:dox_telescope/src/recorder.dart';
 import 'package:dox_telescope/src/shaper.dart';
 import 'package:dox_telescope/src/startup_notice.dart';
+import 'package:dox_telescope/src/dashboard/dashboard.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -391,5 +392,43 @@ void main() {
       Dox().isWebServer = false;
       expect(StartupNotice(TelescopeConfig(enabled: true)).listen(), isFalse);
     });
+  });
+
+  test('review 12: a cut entry is searched by what it shows', () {
+    Shaper shaper = Shaper(
+      hiddenFields: const <String>{},
+      maxValueBytes: 64 * 1024,
+      maxEntryBytes: 64 * 1024,
+    );
+    shaper.shape(<String, Object?>{'a': '\x01' * 12000, 'b': 'uniqueword'});
+    expect(shaper.json, contains('"truncated":true'));
+    expect(shaper.json, isNot(contains('uniqueword')));
+    expect(shaper.searchText, isNot(contains('uniqueword')));
+  });
+
+  test('review 12: back and from never leave the dashboard, also at /', () {
+    for (String base in <String>['', '/telescope']) {
+      for (String bad in <String>[
+        '$base/\\/evil.com',
+        '$base/\\evil.com',
+        '//evil.com',
+        '$base/\t/evil.com',
+        // `%5c` as the dashboard reads it: decoded
+        '$base/${Uri.decodeComponent('%5c')}/evil.com',
+      ]) {
+        String to = TelescopeDashboard.safeLocal(bad, base, 'fallback');
+        expect(
+          to == 'fallback' || !to.contains('evil'),
+          isTrue,
+          reason: '$base $bad',
+        );
+      }
+      expect(
+        TelescopeDashboard.safeLocal('$base/requests?q=a', base, 'fallback'),
+        '$base/requests?q=a',
+      );
+    }
+    expect(TelescopeDashboard.safeLocal('/\\/evil.com', '', 'f'), 'f');
+    expect(TelescopeDashboard.safeLocal('//evil', '', 'f'), 'f');
   });
 }

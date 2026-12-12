@@ -285,18 +285,23 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .tr-filters .chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .tr-filters .chip.on b{color:var(--accent)}
 .tr-main{border-top:1px solid var(--line-soft)}
-.trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{margin-right:min(420px,40vw)}
 .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{--labw:250px}
 .tr-wf{min-width:0}
-.tr-axis{position:sticky;top:var(--top);z-index:3;display:grid;grid-template-columns:var(--labw) minmax(0,1fr);background:var(--sunk);border-bottom:1px solid var(--line)}
+.tr-axis{grid-column:1;position:sticky;top:var(--top);z-index:3;display:grid;grid-template-columns:var(--labw) minmax(0,1fr);background:var(--sunk);border-bottom:1px solid var(--line)}
 .tr-axis .tr-lab{font-size:var(--t-xs);font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
 .tr-ticks{position:relative;height:30px;margin:0 var(--pad) 0 var(--s3)}
 .tr-ticks span{position:absolute;top:8px;transform:translateX(-50%);font-size:11px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .tr-ticks span.first{transform:none}
 .tr-ticks span.last{transform:translateX(-100%);color:var(--ink-2);font-weight:600}
+.tr-rows{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(var(--rows),auto) minmax(0,1fr);grid-auto-columns:auto;align-items:start}
+.tr-rows>*,.tr-group>*,.kids>*{grid-column:1}
+.tr-rows:has(.sel:checked:not(#sel-none)){min-height:min(560px,calc(100vh - var(--top) - 40px))}
+/* the grid lines: placed on the area of the rows, out of the flow (an
+   absolute grid child takes no cell) */
 .tr-rows{position:relative}
-.tr-grid{position:absolute;top:0;bottom:0;left:calc(var(--labw) + var(--s3));right:var(--pad);pointer-events:none}
-.tr-grid i{position:absolute;top:0;bottom:0;border-left:1px dashed var(--line-soft)}
+.tr-grid{grid-column:1/2;grid-row:2/-1;position:absolute;inset:0;pointer-events:none}
+.tr-gl{position:absolute;top:0;bottom:0;left:calc(var(--labw) + var(--s3));right:var(--pad)}
+.tr-gl i{position:absolute;top:0;bottom:0;border-left:1px dashed var(--line-soft)}
 .tr-row{position:relative;display:grid;grid-template-columns:var(--labw) minmax(0,1fr);align-items:center;min-height:27px;color:inherit;border-bottom:1px solid var(--line-soft)}
 .tr-row:hover{text-decoration:none;background:color-mix(in srgb,var(--accent-soft) 55%,transparent)}
 .tr-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:0}
@@ -317,7 +322,7 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .d1 .tr-guide::after,.d2 .tr-guide::after{content:"";position:absolute;left:0;top:50%;width:8px;border-top:1px solid var(--line)}
 .d2 .tr-guide{left:38px}
 .d2 .tr-guide::before{content:"";position:absolute;top:0;bottom:0;left:-20px;border-left:1px solid var(--line)}
-.tr-group{position:relative}
+.tr-group{display:contents}
 .gt{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 .grp .tr-lab{cursor:pointer}
 .grp .tr-track{display:block;color:inherit}
@@ -325,9 +330,9 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .gt:focus-visible~.grp{outline:2px solid var(--accent);outline-offset:-2px}
 .kids{display:none}
 /* a rule with :has() stands alone: a browser without it drops only that rule */
-.gt:checked~.kids{display:block}
-.kids:has(.sel:checked){display:block}
-.trace:not(:has(.sel:checked)) .kids:has(.tgt:target){display:block}
+.gt:checked~.kids{display:contents}
+.kids:has(.sel:checked){display:contents}
+.trace:not(:has(.sel:checked)) .kids:has(.tgt:target){display:contents}
 .caret{position:absolute;left:14px;top:50%;width:0;height:0;margin-top:-4px;border:4px solid transparent;border-left:5px solid var(--muted);transition:transform .12s;transform-origin:2px 4px}
 .grp .tr-guide::after{display:none}
 .grp .tr-guide{bottom:50%}
@@ -347,6 +352,7 @@ iframe.mail{width:100%;height:560px;border:0;background:var(--mail-bg);border-ra
 .tr-dia.bad{background:var(--err)}
 .tr-dia.old{background:var(--panel);box-shadow:inset 0 0 0 1.5px var(--muted)}
 .tr-legend .tr-dia{position:static;margin:0 3px;box-shadow:none}
+.tr-none{grid-column:1}
 .tr-none,.tr-cut,.tr-big{margin:0;padding:var(--s3) var(--s5)}
 .tgt{position:fixed;top:0;left:0;width:0;height:0;overflow:hidden}
 .sel{position:fixed;top:0;left:0;width:1px;height:1px;margin:0;opacity:0}
@@ -355,7 +361,12 @@ label.lnk{color:var(--accent)}
 label.lnk:hover{text-decoration:underline}
 .pn-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3)}
 .pn-deep{font-size:var(--t-sm)}
-.pane{display:none;position:fixed;z-index:15;top:calc(var(--top) + 12px);right:16px;bottom:16px;width:min(408px,calc(40vw - 12px));overflow:auto;padding:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 12px 32px rgba(16,32,51,.2)}
+/* a selected pane fills the second column next to all rows (its size
+   does not count, so the rows keep theirs); its inside sticks below the
+   axis and scrolls */
+.tr-rows>.pane,.tr-group>.pane,.kids>.pane{grid-column:2;grid-row:2/-1}
+.pane{display:none;align-self:stretch;width:min(400px,38vw);contain:size;border-left:1px solid var(--line);background:var(--panel)}
+.pn-in{position:sticky;top:calc(var(--top) + 31px);max-height:calc(100vh - var(--top) - 31px);overflow:auto;padding:var(--s4)}
 /* the same rules for every row: radio, row and pane side by side */
 .sel:checked+.tr-row+.pane{display:block}
 .trace:not(:has(.sel:checked)) .tgt:target+.sel+.tr-row+.pane{display:block}
@@ -412,9 +423,9 @@ label.lnk:hover{text-decoration:underline}
   .d1 .tr-guide{left:12px}
   .d2 .tr-guide::before{left:-18px}
   .caret{left:8px}
-  .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{margin-right:0}
   .trace:is(:has(.sel:checked:not(#sel-none)),:not(:has(.sel:checked)):has(.tgt:target)) .tr-wf{--labw:44%}
-  .pane{top:auto;left:0;right:0;bottom:0;width:auto;max-height:62vh;border-radius:var(--r-lg) var(--r-lg) 0 0;border-top:2px solid var(--accent);box-shadow:0 -8px 24px rgba(16,32,51,.25)}
+  .pane{position:fixed;z-index:20;top:auto;left:0;right:0;bottom:0;width:auto;max-height:62vh;contain:none;overflow:auto;border-left:0;border-radius:var(--r-lg) var(--r-lg) 0 0;border-top:2px solid var(--accent);box-shadow:0 -8px 24px rgba(16,32,51,.25)}
+  .pn-in{position:static;max-height:none;overflow:visible}
   .tr-lab .desc{display:none}
   .tr-ticks span.mid{display:none}
   .tr-head,.tr-filters,.tr-flags{padding-left:var(--s4);padding-right:var(--s4)}
