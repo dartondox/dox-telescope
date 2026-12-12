@@ -47,6 +47,8 @@ TelescopeConfig(enabled: env.telescopeEnabled)
 
 The dashboard has one list page for each type of entry, and one page for each entry. Each list page has a search by tag. The **Go live** button refreshes the list every 5 seconds. Click **Live** to stop the refresh. The pages use no script.
 
+The switch at the bottom of the menu sets the theme: **System**, **Light** or **Dark**. A cookie (`telescope_theme`) keeps the choice for one year. **System** uses the setting of the browser.
+
 ### Search
 
 The search box finds the entries of the list page that you are on. Write one or more terms. Spaces or commas go between the terms. An entry must match all the terms.

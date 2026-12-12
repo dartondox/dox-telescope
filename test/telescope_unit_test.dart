@@ -88,6 +88,9 @@ void main() {
       addTearDown(client.close);
       (await client.get('/telescope/requests')).expectStatus(403);
       (await client.get('/telescope/monitoring')).expectStatus(403);
+      TestResponse theme = await client.get('/telescope/theme/dark');
+      theme.expectStatus(403);
+      expect(theme.header('set-cookie'), isNull);
     },
   );
 

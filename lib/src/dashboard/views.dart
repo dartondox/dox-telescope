@@ -24,7 +24,15 @@ class Views {
     this.counts = const <String, int>{},
     this.paused = false,
     this.live = false,
+    this.theme = '',
+    this.here = '',
   }) : now = now ?? DateTime.now().toUtc();
+
+  /// the theme of the cookie: `light`, `dark`, or empty for the system
+  final String theme;
+
+  /// the path and query of this page, for the theme links to come back
+  final String here;
 
   /// the dashboard path, like `/telescope`
   final String base;
@@ -197,6 +205,22 @@ class Views {
       'href="${Html.esc('$base/monitoring')}">${Icons.monitor}'
       '<span>Monitored tags</span></a></nav></div>',
     );
+    out.write('<div class="railfoot"><nav class="theme" aria-label="Theme">');
+    for (var (String value, String label, String icon)
+        in <(String, String, String)>[
+          ('system', 'System', Icons.system),
+          ('light', 'Light', Icons.sun),
+          ('dark', 'Dark', Icons.moon),
+        ]) {
+      bool on = (theme.isEmpty ? 'system' : theme) == value;
+      String href =
+          '$base/theme/$value?back=${Uri.encodeQueryComponent(here.isEmpty ? '$base/requests' : here)}';
+      out.write(
+        '<a href="${Html.esc(href)}" title="${Html.esc('$label theme')}"'
+        '${on ? ' aria-current="true"' : ''}>$icon<span>$label</span></a>',
+      );
+    }
+    out.write('</nav></div>');
     return out.toString();
   }
 
@@ -315,6 +339,7 @@ class Views {
     banner: banner,
     body: body,
     refresh: refresh,
+    theme: theme,
   );
 
   // ---- lists ----

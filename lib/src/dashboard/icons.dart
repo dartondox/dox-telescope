@@ -53,6 +53,17 @@ class Icons {
   );
 
   /// the Dox mark: the hex with the D, in the brand gradient
+  static String get system => _svg(
+    '<rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6 14h4M8 11.5V14"/>',
+  );
+
+  static String get sun => _svg(
+    '<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/>',
+  );
+
+  static String get moon =>
+      _svg('<path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z"/>');
+
   static const String logo =
       '<svg viewBox="0 0 256 256" aria-hidden="true"><defs>'
       '<linearGradient id="dox-g" x1="0" y1="0" x2="1" y2="1">'

@@ -150,18 +150,19 @@ class Html {
     required String body,
     String banner = '',
     int refresh = 0,
+    String theme = '',
   }) {
     String meta = refresh > 0
         ? '<meta http-equiv="refresh" content="$refresh">'
         : '';
     return '''
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en"${theme == 'light' || theme == 'dark' ? ' data-theme="$theme"' : ''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="${theme == 'light' || theme == 'dark' ? theme : 'light dark'}">
 $meta
 <title>${esc(title)} · Telescope</title>
 <style>$_css</style>

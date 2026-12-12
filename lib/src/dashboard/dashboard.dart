@@ -58,6 +58,7 @@ class TelescopeDashboard {
     Route.post('$b/monitoring', <dynamic>[...mw, changeMonitoring]);
     Route.post('$b/pause', <dynamic>[...mw, pause]);
     Route.post('$b/clear', <dynamic>[...mw, clear]);
+    Route.get('$b/theme/{theme}', <dynamic>[...mw, setTheme]);
     Route.get('$b/{type}', <dynamic>[...mw, list]);
     Route.get('$b/{type}/{uuid}', <dynamic>[...mw, show]);
   }
@@ -89,7 +90,7 @@ class TelescopeDashboard {
             for (StoredEntry e in entries) ?e.familyHash,
           ])
         : const <String, int>{};
-    Views v = await _views(live: live);
+    Views v = await _views(req, live: live);
     String title = filtered
         ? '<a href="${Html.esc('$base/${type.slug}')}">${Html.esc(type.title)}</a>'
               '<span class="crumb">Search</span>'
@@ -131,7 +132,7 @@ class TelescopeDashboard {
     if (hash != null && type == EntryType.exception) {
       occurrences = (await _store.familyCounts(<String>[hash]))[hash] ?? 0;
     }
-    Views v = await _views();
+    Views v = await _views(req);
     String here = '$base/${type.slug}';
     String title =
         '<a href="${Html.esc(here)}">${Html.esc(type.title)}</a>'
@@ -148,7 +149,7 @@ class TelescopeDashboard {
 
   Future<DoxResponse> monitoring(DoxRequest req) => _guard(req, () async {
     var (_, Set<String> tags) = await _store.state();
-    Views v = await _views();
+    Views v = await _views(req);
     return _html(
       v.page(
         title: 'Monitored tags',
@@ -188,6 +189,29 @@ class TelescopeDashboard {
         return redirect('$base/requests', status: 303);
       });
 
+  /// the name of the cookie with the theme
+  static const String themeCookie = 'telescope_theme';
+
+  /// [value] if it is a theme, else empty (the system decides)
+  static String theme(String? value) =>
+      value == 'light' || value == 'dark' ? value! : '';
+
+  /// Set the theme cookie and go back. A theme is no app data and it does
+  /// not touch the database, so a GET may set it.
+  Future<DoxResponse> setTheme(DoxRequest req) => _guard(req, () async {
+    String value = theme('${req.param['theme']}');
+    String cookie = value.isEmpty
+        ? '$themeCookie=; Max-Age=0'
+        : '$themeCookie=$value; Max-Age=31536000';
+    return _secure(
+      redirect(_back(req), status: 303).header(
+        'Set-Cookie',
+        '$cookie; Path=$base; SameSite=Lax; HttpOnly'
+            '${req.isSecure() ? '; Secure' : ''}',
+      ),
+    );
+  });
+
   /// back to a dashboard page, never to another site
   String _back(DoxRequest req) {
     String to = '${req.input('back') ?? ''}';
@@ -197,13 +221,17 @@ class TelescopeDashboard {
   }
 
   /// the views, with the paused state and the menu counts
-  Future<Views> _views({bool live = false}) async {
+  Future<Views> _views(DoxRequest req, {bool live = false}) async {
     var (bool paused, _) = await _store.state();
     return Views(
       base,
       counts: await _store.typeCounts(),
       paused: paused,
       live: live,
+      theme: theme(req.cookie(themeCookie, decrypt: false)),
+      here: req.uri.hasQuery
+          ? '${req.uri.path}?${req.uri.query}'
+          : req.uri.path,
     );
   }
 

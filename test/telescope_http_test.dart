@@ -582,6 +582,81 @@ void main() {
     });
   });
 
+  group('theme', () {
+    test('each choice sets the cookie, and the page follows it', () async {
+      for (String theme in <String>['light', 'dark']) {
+        TestResponse res = await client.get(
+          '/telescope/theme/$theme?back=${Uri.encodeQueryComponent('/telescope/queries?q=a b')}',
+        );
+        res.expectStatus(303);
+        expect(res.header('location'), '/telescope/queries?q=a b');
+        String cookie = '${res.header('set-cookie')}';
+        expect(cookie, contains('telescope_theme=$theme; Max-Age=31536000'));
+        expect(cookie, contains('Path=/telescope'));
+        expect(cookie, contains('SameSite=Lax'));
+        expect(cookie, contains('HttpOnly'));
+        expect(cookie, isNot(contains('Secure')));
+        TestResponse page = await client.get(
+          '/telescope/requests',
+          headers: <String, String>{'Cookie': 'telescope_theme=$theme'},
+        );
+        expect(page.body, contains('<html lang="en" data-theme="$theme">'));
+        expect(
+          page.body,
+          contains('<meta name="color-scheme" content="$theme">'),
+        );
+        expect(page.body, contains('aria-current="true"><svg'));
+      }
+      // nothing touched the database
+      expect(await stored(c, EntryType.request), isEmpty);
+    });
+
+    test('system and a bad value clear the cookie', () async {
+      for (String theme in <String>['system', 'blue', '%3Cscript%3E']) {
+        TestResponse res = await client.get('/telescope/theme/$theme');
+        res.expectStatus(303);
+        expect(
+          res.header('set-cookie'),
+          contains('telescope_theme=; Max-Age=0'),
+        );
+      }
+      TestResponse page = await client.get(
+        '/telescope/requests',
+        headers: <String, String>{
+          'Cookie': 'telescope_theme="><script>alert(1)</script>',
+        },
+      );
+      expect(page.body, contains('<html lang="en">'));
+      expect(page.body, isNot(contains('<script')));
+    });
+
+    test('back never leaves the dashboard', () async {
+      for (String back in <String>[
+        'https://evil.example/x',
+        '//evil.example/x',
+        '/other',
+        '',
+      ]) {
+        TestResponse res = await client.get(
+          '/telescope/theme/dark?back=${Uri.encodeQueryComponent(back)}',
+        );
+        expect(res.header('location'), '/telescope/requests', reason: back);
+      }
+    });
+
+    test('the theme links come back to the page, escaped', () async {
+      TestResponse page = await client.get(
+        '/telescope/requests?q=${Uri.encodeQueryComponent('<b>"x')}',
+      );
+      expect(
+        page.body,
+        contains(
+          'href="/telescope/theme/dark?back=%2Ftelescope%2Frequests%3Fq%3D%253Cb%253E%2522x"',
+        ),
+      );
+    });
+  });
+
   test('Telescope does not record itself, nor ignored paths', () async {
     (await client.get('/ignored/x')).expectStatus(200);
     (await client.get('/telescope/requests')).expectStatus(200);
