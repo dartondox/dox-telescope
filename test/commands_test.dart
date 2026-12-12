@@ -23,6 +23,7 @@ void main() {
 
   test('the commands', () {
     expect(commands.map((Command c) => c.name), <String>[
+      'telescope:install',
       'telescope:table',
       'telescope:prune',
       'telescope:clear',

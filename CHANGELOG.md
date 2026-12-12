@@ -1,3 +1,7 @@
+## Unreleased
+
+- New: `telescope:install` command. `dox add telescope` runs it. It writes `lib/config/telescope.dart`, `lib/providers/telescope_provider.dart` and the migration of the tables. It adds `dox_builder` and `build_runner`, and runs `build_runner`. It does not change a file that is already there.
+
 ## 0.0.1
 
 - First stable version. It has the same code as 0.0.1-beta.1.

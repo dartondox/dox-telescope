@@ -5,11 +5,14 @@ library;
 import 'package:dox_core/command.dart';
 
 import 'src/commands/telescope_commands.dart';
+import 'src/commands/telescope_install_command.dart';
 
 export 'src/commands/telescope_commands.dart';
+export 'src/commands/telescope_install_command.dart';
 
 /// every command of this package
 final List<Command> commands = <Command>[
+  TelescopeInstallCommand(),
   TelescopeTableCommand(),
   TelescopePruneCommand(),
   TelescopeClearCommand(),

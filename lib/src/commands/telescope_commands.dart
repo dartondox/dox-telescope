@@ -28,7 +28,7 @@ class TelescopeTableCommand extends Command {
       exitCode = 1;
       return;
     }
-    String? path = _migrations.create('create_telescope_tables', source);
+    String? path = _migrations.create(migrationName, source);
     if (path == null) {
       print('A create_telescope_tables migration is already in db/migration.');
       exitCode = 1;
@@ -38,6 +38,9 @@ class TelescopeTableCommand extends Command {
     print('\x1B[32m$file migration created successfully.\x1B[0m');
     print('Run `dox migrate` to make the tables.');
   }
+
+  /// the name of the migration, after its time stamp
+  static const String migrationName = 'create_telescope_tables';
 
   /// the migration file
   static const String source = '''
