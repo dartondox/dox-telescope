@@ -1,6 +1,6 @@
 name: dox_telescope
 description: A debug dashboard for Dox apps. It records requests, queries, exceptions, jobs, logs and more, and shows them at /telescope.
-version: 0.0.1
+version: 0.0.1-beta.1
 repository: https://github.com/dartondox/dox-telescope
 homepage: https://dartondox.dev
 
@@ -12,20 +12,20 @@ environment:
 # those floors go up when the packages are released.
 dependencies:
   dox_annotation: ^3.2.3
-  dox_auth: ^3.2.3
-  dox_cache: ^3.2.2
-  dox_core: ^3.2.15
-  dox_http_client: ^0.0.6
-  dox_inertia: ^3.2.4
-  dox_mailer: ^3.2.4
-  dox_orm: ^3.2.6
-  dox_queue: ^3.2.2
-  dox_scheduler: ^3.2.3
-  dox_view: ^3.2.2
-  ioredis: ^3.2.2
+  dox_auth: ^3.2.4
+  dox_cache: ^3.2.3
+  dox_core: ^3.2.16
+  dox_http_client: ^0.0.7
+  dox_inertia: ^3.2.5
+  dox_mailer: ^3.2.5
+  dox_orm: ^3.2.7
+  dox_queue: ^3.2.3
+  dox_scheduler: ^3.2.4
+  dox_view: ^3.2.3
+  ioredis: ^3.2.3
 
 dev_dependencies:
-  dox_migration: ^3.2.0
+  dox_migration: ^3.2.7
   lints: ^6.1.0
   test: ^1.33.0
 
