@@ -305,18 +305,34 @@ void main() {
       IncomingEntry error = make(EntryType.exception, <String, Object?>{
         'class': 'E',
       }, 4000);
-      IncomingEntry slow = make(
-        EntryType.query,
-        <String, Object?>{'sql': 'select 1', 'slow': true},
-        4100,
-        ms: 200,
-        tags: <String>['slow'],
+      IncomingEntry call = make(
+        EntryType.httpClient,
+        <String, Object?>{'method': 'GET', 'url': 'http://a/b', 'status': 503},
+        3900,
+        ms: 5,
+        tags: <String>['status:503'],
+      );
+      IncomingEntry log = make(
+        EntryType.log,
+        <String, Object?>{'level': 'error', 'message': 'x'},
+        3950,
+        tags: <String>['error'],
       );
       await store.insert(<IncomingEntry>[
         for (int i = 0; i < TelescopeStore.batchCap + 50; i++)
           make(EntryType.log, <String, Object?>{'message': '$i'}, i),
+        // more slow queries than the limit, before the errors
+        for (int i = 0; i < TelescopeStore.problemCap + 20; i++)
+          make(
+            EntryType.query,
+            <String, Object?>{'sql': 'select $i', 'slow': true},
+            2000 + i,
+            ms: 200,
+            tags: <String>['slow'],
+          ),
+        call,
+        log,
         error,
-        slow,
         request,
       ]);
       Map<String, dynamic> trace =
@@ -328,9 +344,30 @@ void main() {
         for (dynamic s in trace['spans'] as List<dynamic>)
           (s as Map<String, dynamic>)['id'],
       ];
-      expect(ids, containsAll(<String>[error.uuid, slow.uuid]));
-      expect(trace['entries_read'], TelescopeStore.batchCap + 3);
-      expect(trace['entries_total'], TelescopeStore.batchCap + 53);
+      expect(ids, containsAll(<String>[error.uuid, call.uuid, log.uuid]));
+      expect(trace['errors'], 4);
+      expect(
+        trace['entries_read'],
+        TelescopeStore.batchCap + TelescopeStore.problemCap + 4,
+      );
+      expect(
+        trace['entries_total'],
+        TelescopeStore.batchCap + TelescopeStore.problemCap + 74,
+      );
+    });
+
+    test('a dump shows its value in the list', () async {
+      await store.insert(<IncomingEntry>[
+        make(EntryType.dump, <String, Object?>{'dump': 'my value'}, 0),
+      ]);
+      Map<String, dynamic> out = await json(
+        TelescopeListCommand(driver: db),
+        <String>['dumps'],
+      );
+      expect(
+        (out['entries'] as List<dynamic>).single,
+        containsPair('detail', 'my value'),
+      );
     });
 
     test('an entry alone has no trace', () async {

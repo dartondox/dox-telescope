@@ -192,6 +192,7 @@ class TraceExplorer {
       ),
       EntryType.schedule => ('task ${s('name')}', s('expression')),
       EntryType.model => ('model ${s('model')} ${s('action')}', '#${s('key')}'),
+      EntryType.dump => ('dump', s('dump')),
       EntryType.mail => ('mail', s('subject')),
       EntryType.view => ('view ${s('name')}', ''),
       EntryType.gate => ('gate ${s('ability')}', s('result')),

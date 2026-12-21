@@ -5,7 +5,9 @@
 - New: `dox telescope:pause`, `telescope:resume`, `telescope:monitor [tag]` and `telescope:unmonitor <tag>`. They do the same as the pause button and the Monitoring page of the dashboard.
 - New: the skill `dox-telescope-debug` shows a coding agent how to debug an app with the two commands.
 - Fix: `dox telescope:prune` and `dox telescope:clear` do not print their SQL. Their errors go to stderr, and they do not make a SQLite file that is not there.
-- Fix: the trace of a request, job or task with more than 1,000 entries also shows the exceptions, failed entries and slow entries after the first 1,000 (up to 100).
+- Fix: the trace of a request, job or task with more than 1,000 entries also shows the exceptions, the other errors and the slow entries after the first 1,000 (up to 100 of each).
+- Fix: a slow query with large bindings keeps its time and its `slow` mark.
+- Fix: a dump shows its value in the trace.
 
 ## 0.0.2
 

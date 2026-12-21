@@ -90,12 +90,12 @@ dox telescope:show <id> --only=errors    # or queries, http, redis, cache, logs,
 | `queries`, `errors` | The number of queries and of errors. |
 | `spans` | The spans in the order of their start time. `start_ms` starts at the root. |
 | `spans[].count` | The query ran this number of times. `duration_ms` is then the total of the runs. `id` is the first slow run, if there is one. |
-| `spans_left_out` | The number of spans that the output does not show. Errors and slow spans always show. |
-| `entries_read`, `entries_total` | The batch is large. The totals cover only the entries that the command read. |
+| `spans_left_out` | The number of spans that the output does not show. It always shows the errors and slow spans that it read. |
+| `entries_read`, `entries_total` | The batch is large. The totals cover only the entries that the command read: the first 1,000, and up to 100 exceptions, 100 other errors and 100 slow entries after them. |
 
 ## Find the cause
 
-- **5xx answer or exception:** read `message`, `place` and `trace` in the content of the exception. Then read the spans before it: the last query or HTTP call is often the cause.
+- **5xx answer or exception:** read `message`, `place` and `trace` in the content of the exception. Then read the spans before it: the last query or HTTP call is often the cause. A failed SQL query is not in the trace, because Telescope records only queries that ran. When the exception is a database error, read its `message` and `trace` to find the query in the code.
 - **Slow request:** find the largest value in `time_ms`, then read `slowest`. When `app` is the largest, the time is in Dart code or in a wait that Telescope does not record.
 - **N+1 query:** a span has a `count`. Load the relation one time, before the loop.
 - **Wrong data:** read `sql` and `bindings` of the query, and `payload` of the request.
@@ -103,7 +103,7 @@ dox telescope:show <id> --only=errors    # or queries, http, redis, cache, logs,
 
 The spans have no parent: the trace shows that a query ran in a request, not which function ran it. To find the code, search the app for the table or the model.
 
-To record a value of your own, add `Telescope.dump(value)` and read it with `dox telescope:list dumps`. Remove the call after you find the cause.
+To record a value of your own, add `Telescope.dump(value)` and find it with `dox telescope:list dumps`. The list shows the start of the value, and `telescope:show` the full value. Remove the call after you find the cause.
 
 ## Control the recording
 

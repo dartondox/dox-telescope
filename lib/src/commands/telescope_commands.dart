@@ -81,6 +81,9 @@ abstract class _TelescopeDbCommand extends Command {
 
   final DBDriver? driver;
 
+  /// true for a command that runs only in the local environments
+  bool get localOnly => false;
+
   Future<void> work(TelescopeStore store, List<String> args);
 
   @override
@@ -96,6 +99,12 @@ abstract class _TelescopeDbCommand extends Command {
     DBDriver? given = driver;
     DBDriver db;
     try {
+      if (localOnly && !TelescopeConfig.isLocal) {
+        throw ArgumentError(
+          '$name runs only when APP_ENV is development, local, test or testing: '
+          'the entries can hold user data.',
+        );
+      }
       db = given ?? _open(_config(url));
     } on ArgumentError catch (error) {
       _fail('${error.message}');
@@ -105,6 +114,10 @@ abstract class _TelescopeDbCommand extends Command {
       return;
     } on UnsupportedError catch (error) {
       _fail('${error.message}');
+      return;
+    } catch (error) {
+      // for example a .env that can not be read
+      _fail('The database could not be opened: $error');
       return;
     }
     // the store runs on the default connection: [db] for this command
@@ -142,7 +155,6 @@ abstract class _TelescopeDbCommand extends Command {
     // SQLite would make an empty database
     if (config.driver == Driver.sqlite &&
         file != ':memory:' &&
-        !file.startsWith('file:') &&
         !File(file).existsSync()) {
       throw ArgumentError('There is no database file "$file".');
     }
@@ -361,16 +373,7 @@ abstract class _TelescopeReadCommand extends _TelescopeDbCommand {
   _TelescopeReadCommand({super.driver});
 
   @override
-  Future<void> run(List<String> args) async {
-    if (!TelescopeConfig.isLocal) {
-      _fail(
-        '$name runs only when APP_ENV is development, local, test or testing: '
-        'the entries can hold user data.',
-      );
-      return;
-    }
-    await super.run(args);
-  }
+  bool get localOnly => true;
 
   /// what a list and a trace show of [e]
   static Map<String, Object?> _brief(StoredEntry e) {

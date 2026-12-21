@@ -602,14 +602,28 @@ class TelescopeStore {
   /// the most entries of a batch that a page loads
   static const int batchCap = 1000;
 
-  /// the most problems of a big batch that are read past [batchCap]
+  /// the most problems of each kind that are read past [batchCap]
   static const int problemCap = 100;
+
+  static const String _tagged =
+      'uuid IN (SELECT entry_uuid FROM ${TelescopeTables.tags} WHERE';
+
+  /// the exceptions, the other errors of `TraceExplorer.isError` (by
+  /// their tags) and the slow entries
+  static const List<String> _problemKinds = <String>[
+    "type = 'exceptions'",
+    "($_tagged tag = 'failed') "
+        "OR (type = 'logs' AND $_tagged tag IN ('error', 'danger'))) "
+        "OR (type = 'client-requests' AND $_tagged "
+        "tag LIKE 'status:4%' OR tag LIKE 'status:5%')))",
+    "$_tagged tag = 'slow')",
+  ];
 
   /// The entries of the batch of [entry] for its page: the first
   /// [cap] by sequence, plus the roots (request, job, task) and [entry]
   /// itself, which a big batch could push past the cap (the root is
-  /// written last), and the first [problemCap] exceptions, failed and
-  /// slow entries. And the number of entries of the whole batch.
+  /// written last), and the first [problemCap] exceptions, other
+  /// errors and slow entries after the cap. And the number of entries of the whole batch.
   Future<(List<StoredEntry>, int)> batchOf(
     StoredEntry entry, {
     int cap = batchCap,
@@ -635,20 +649,22 @@ class TelescopeStore {
         .limit(5)
         .get();
     // the cap was reached: the problems after it are what the reader
-    // looks for
-    List<Map<String, dynamic>> problems = first.length < cap
-        ? const <Map<String, dynamic>>[]
-        : await table(TelescopeTables.entries)
+    // looks for. Each kind has its own limit, so many slow queries do not
+    // push out the exception, which is written near the end.
+    List<Map<String, dynamic>> problems = <Map<String, dynamic>>[];
+    if (first.length >= cap) {
+      for (String kind in _problemKinds) {
+        problems.addAll(
+          await table(TelescopeTables.entries)
               .where('batch_id', id)
-              .whereRaw(
-                '(type = @problem OR uuid IN (SELECT entry_uuid FROM '
-                "${TelescopeTables.tags} WHERE tag IN ('slow', 'failed')))",
-                <String, dynamic>{'problem': EntryType.exception.slug},
-              )
               .where('sequence', '>', first.last['sequence'])
+              .whereRaw(kind)
               .orderBy('sequence')
               .limit(problemCap)
-              .get();
+              .get(),
+        );
+      }
+    }
     Map<String, dynamic>? row = await table(TelescopeTables.entries)
         .where('batch_id', id)
         .selectRaw('COUNT(*) AS total')
