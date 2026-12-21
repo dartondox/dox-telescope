@@ -118,6 +118,12 @@ abstract class _TelescopeDbCommand extends Command {
       await work(TelescopeStore(null), rest);
     } on ArgumentError catch (error) {
       _fail('${error.message}');
+    } catch (error) {
+      // a database error: no connection, or no table
+      _fail(
+        'The Telescope tables could not be used: $error\n'
+        'Make sure that the database runs and that `dox migrate` made the tables.',
+      );
     } finally {
       sql.debug = debug;
       if (before != null) sql.dbDriver = before;
@@ -363,15 +369,7 @@ abstract class _TelescopeReadCommand extends _TelescopeDbCommand {
       );
       return;
     }
-    try {
-      await super.run(args);
-    } catch (error) {
-      // a database error: no connection, or no table
-      _fail(
-        'The Telescope entries could not be read: $error\n'
-        'Make sure that the database runs and that `dox migrate` made the tables.',
-      );
-    }
+    await super.run(args);
   }
 
   /// what a list and a trace show of [e]

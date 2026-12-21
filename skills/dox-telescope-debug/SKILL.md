@@ -123,7 +123,7 @@ The app reads a change within a few seconds. These commands change the recording
 | --- | --- |
 | `Could not find a command named "telescope:list"` | Run `dart pub get`. The app needs a version of `dox_telescope` that has the command. |
 | The command says that it runs only when `APP_ENV` is local | The app has a production environment. Do not change `APP_ENV` to get past it. Ask the user. |
-| The entries could not be read, or there is no database file | Start the database and run `dox migrate`. If the app has no migration for the tables, run `dox telescope:table` first. |
+| The Telescope tables could not be used, or there is no database file | Start the database and run `dox migrate`. If the app has no migration for the tables, run `dox telescope:table` first. |
 | The entry is not there | Wait 2 seconds and try again. Make sure that `TelescopeConfig.enabled` is true and that `paused` is false in the output of `dox telescope:list`. Entries older than 24 hours are removed by default. |
 | The tables are on another connection | Set `TELESCOPE_DATABASE_URL` in `.env`, or use `--url`. |
 

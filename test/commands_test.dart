@@ -427,6 +427,9 @@ void main() {
         isEmpty,
       );
       expect(exitCode, 1);
+      exitCode = 0;
+      await output(TelescopePauseCommand(driver: db), <String>[]);
+      expect(exitCode, 1);
       String missing = '${folder.path}/none.sqlite';
       exitCode = 0;
       await output(TelescopeListCommand(), <String>['--url=sqlite://$missing']);
