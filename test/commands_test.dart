@@ -30,6 +30,10 @@ void main() {
       'telescope:table',
       'telescope:list',
       'telescope:show',
+      'telescope:pause',
+      'telescope:resume',
+      'telescope:monitor',
+      'telescope:unmonitor',
       'telescope:prune',
       'telescope:clear',
     ]);
@@ -175,6 +179,7 @@ void main() {
       expect(
         await json(TelescopeListCommand(driver: db), <String>[]),
         <String, dynamic>{
+          'paused': false,
           'types': <String, dynamic>{'requests': 3},
         },
       );
@@ -338,6 +343,75 @@ void main() {
       expect(out.keys, <String>['entry']);
     });
 
+    test('--only filters the spans, not the totals', () async {
+      IncomingEntry error = make(EntryType.exception, <String, Object?>{
+        'class': 'E',
+      }, 50);
+      await store.insert(<IncomingEntry>[
+        make(EntryType.query, <String, Object?>{'sql': 'select 1'}, 10, ms: 9),
+        make(EntryType.log, <String, Object?>{'message': 'x'}, 20),
+        error,
+      ]);
+      Future<Map<String, dynamic>> trace(String only) async =>
+          (await json(TelescopeShowCommand(driver: db), <String>[
+                '--only=$only',
+                error.uuid,
+              ]))['trace']
+              as Map<String, dynamic>;
+      for (var (String only, String type) in <(String, String)>[
+        ('queries', 'queries'),
+        ('logs', 'logs'),
+        ('errors', 'exceptions'),
+      ]) {
+        Map<String, dynamic> t = await trace(only);
+        expect(t['queries'], 1);
+        expect(t['errors'], 1);
+        expect(t.containsKey('spans_left_out'), isFalse);
+        expect(
+          (t['spans'] as List<dynamic>).single,
+          containsPair('type', type),
+        );
+      }
+      expect((await trace('redis'))['spans'], isEmpty);
+    });
+
+    test('pause and resume set the switch of the dashboard', () async {
+      await output(TelescopePauseCommand(driver: db), <String>[]);
+      expect((await store.state()).$1, isTrue);
+      expect(
+        (await json(TelescopeListCommand(driver: db), <String>[]))['paused'],
+        isTrue,
+      );
+      await output(TelescopeResumeCommand(driver: db), <String>[]);
+      expect((await store.state()).$1, isFalse);
+      await output(TelescopePauseCommand(driver: db), <String>['x']);
+      expect(exitCode, 1);
+      expect((await store.state()).$1, isFalse);
+    });
+
+    test('monitor and unmonitor change the tags', () async {
+      await store.setPaused(true);
+      for (String tag in <String>['b', 'Auth:12', 'b']) {
+        await output(TelescopeMonitorCommand(driver: db), <String>[tag]);
+      }
+      expect(
+        await json(TelescopeMonitorCommand(driver: db), <String>[]),
+        <String, dynamic>{
+          'tags': <String>['Auth:12', 'b'],
+        },
+      );
+      await output(TelescopeUnmonitorCommand(driver: db), <String>['b']);
+      expect((await store.state()).$2, <String>{'Auth:12'});
+      expect(exitCode, 0);
+      // the pause switch is a row of the same table
+      for (String tag in <String>['b', '', TelescopeStore.pausedTag]) {
+        exitCode = 0;
+        await output(TelescopeUnmonitorCommand(driver: db), <String>[tag]);
+        expect(exitCode, 1, reason: tag);
+      }
+      expect((await store.state()).$1, isTrue);
+    });
+
     test('an option can come before the type', () async {
       Map<String, dynamic> out = await json(
         TelescopeListCommand(driver: db),
@@ -377,6 +451,9 @@ void main() {
       for (List<String> args in <List<String>>[
         <String>[],
         <String>['missing'],
+        <String>['missing', '--only=nope'],
+        <String>['missing', '--nope'],
+        <String>['a', 'b'],
       ]) {
         exitCode = 0;
         await output(TelescopeShowCommand(driver: db), args);

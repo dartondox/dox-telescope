@@ -16,6 +16,10 @@ final List<Command> commands = <Command>[
   TelescopeTableCommand(),
   TelescopeListCommand(),
   TelescopeShowCommand(),
+  TelescopePauseCommand(),
+  TelescopeResumeCommand(),
+  TelescopeMonitorCommand(),
+  TelescopeUnmonitorCommand(),
   TelescopePruneCommand(),
   TelescopeClearCommand(),
 ];

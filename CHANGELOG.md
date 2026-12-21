@@ -1,6 +1,8 @@
 ## Unreleased
 
 - New: `dox telescope:list [type]` and `dox telescope:show <id>` print entries as JSON, for coding agents and scripts. `telescope:show` also prints the trace of the request, job or task: the time in queries, HTTP calls, Redis and the app, the slowest span, the errors and the queries that ran more than one time. The two commands only read. They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+- New: `dox telescope:show <id> --only=<filter>` shows only some spans of the trace: `queries`, `http`, `redis`, `cache`, `logs`, `errors` or `slow`.
+- New: `dox telescope:pause`, `telescope:resume`, `telescope:monitor [tag]` and `telescope:unmonitor <tag>`. They do the same as the pause button and the Monitoring page of the dashboard.
 - New: the skill `dox-telescope-debug` shows a coding agent how to debug an app with the two commands.
 - Fix: `dox telescope:prune` and `dox telescope:clear` do not print their SQL. Their errors go to stderr, and they do not make a SQLite file that is not there.
 - Fix: the trace of a request, job or task with more than 1,000 entries also shows the exceptions, failed entries and slow entries after the first 1,000 (up to 100).

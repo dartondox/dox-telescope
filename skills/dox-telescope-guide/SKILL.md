@@ -33,4 +33,5 @@ class AppTelescopeProvider extends TelescopeProvider {
 - `connection` picks the database connection of the tables. Run the migration on the same connection.
 - `dox telescope:prune --hours=N` and `dox telescope:clear` use the database of `.env`.
 - `Telescope.dump(value)` records a value in the batch of the request.
+- `dox telescope:pause`, `telescope:resume`, `telescope:monitor [tag]` and `telescope:unmonitor <tag>` do the same as the dashboard buttons.
 - `dox telescope:list` and `dox telescope:show <id>` print the entries and the traces as JSON. The skill `dox-telescope-debug` shows how to use them.

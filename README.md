@@ -277,7 +277,7 @@ dox telescope:list requests --search="status:500" --limit=10 --page=2
 dox telescope:show <id>
 ```
 
-`telescope:list` with no type prints the number of entries of each type. With a type, it prints the newest entries. The type is the name in the URL of the list page, for example `requests`, `queries` or `client-requests`. `--search` takes the terms of the search box. The default `--limit` is 20 and the maximum is 200.
+`telescope:list` with no type prints the number of entries of each type, and if the recording is paused. With a type, it prints the newest entries. The type is the name in the URL of the list page, for example `requests`, `queries` or `client-requests`. `--search` takes the terms of the search box. The default `--limit` is 20 and the maximum is 200.
 
 `telescope:show` prints one entry in full. It also prints the trace of its request, job or task:
 
@@ -292,13 +292,19 @@ dox telescope:show <id>
 
 Each span has an `id`. Give it to `telescope:show` to see that entry in full. The trace shows the first 200 spans. It always shows the errors and the slow spans. `spans_left_out` is the number of the other spans.
 
+To see only some spans, use `--only` with a filter of the trace: `queries`, `http`, `redis`, `cache`, `logs`, `errors` or `slow`. The totals do not change:
+
+```bash
+dox telescope:show <id> --only=errors
+```
+
 The command reads the first 1,000 entries of a request, job or task, and up to 100 more exceptions, failed entries and slow entries. When there are more, `entries_read` and `entries_total` show the two numbers. An entry that is alone has no `trace`.
 
 When a command fails, the message goes to stderr and the exit code is 1.
 
 Telescope writes new entries after `flushInterval` (1 second). Wait for that time before you read a new request.
 
-The commands only read. They use the same database as the commands in [Cleanup](#cleanup). They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+`telescope:list` and `telescope:show` only read. They use the same database as the commands in [Cleanup](#cleanup). They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
 
 The package has a skill for coding agents, `dox-telescope-debug`. It shows the agent how to use the commands. Install it in your app:
 
@@ -307,6 +313,20 @@ dart run skills@ get
 ```
 
 WARNING: Telescope does not hide the values of SQL queries, the text of log lines and the messages of exceptions. An agent can send this data to its AI provider. Do not use the commands on a database with the data of real users.
+
+## Pause and monitor from the command line
+
+These commands do the same as the pause button and the Monitoring page of the dashboard:
+
+```bash
+dox telescope:pause
+dox telescope:resume
+dox telescope:monitor             # print the monitored tags as JSON
+dox telescope:monitor Auth:12     # monitor a tag
+dox telescope:unmonitor Auth:12
+```
+
+The running app reads the change within a few seconds. The commands use the same database as the commands in [Cleanup](#cleanup), and they run in all environments.
 
 ## Cleanup
 

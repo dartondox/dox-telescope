@@ -243,6 +243,111 @@ class TelescopeClearCommand extends _TelescopeDbCommand {
   }
 }
 
+/// `dox telescope:pause`: stop the recording in every process, as the
+/// button of the dashboard does.
+class TelescopePauseCommand extends _TelescopeDbCommand {
+  TelescopePauseCommand({super.driver});
+
+  @override
+  String get name => 'telescope:pause';
+
+  @override
+  String get description => 'Pause the recording of Telescope';
+
+  @override
+  String get usage => 'telescope:pause [--url=<database url>]';
+
+  @override
+  Future<void> work(TelescopeStore store, List<String> args) async {
+    if (args.isNotEmpty) throw ArgumentError('Usage: dox $usage');
+    await store.setPaused(true);
+    print('The recording is paused. Start it with `dox telescope:resume`.');
+  }
+}
+
+/// `dox telescope:resume`: start the recording again.
+class TelescopeResumeCommand extends _TelescopeDbCommand {
+  TelescopeResumeCommand({super.driver});
+
+  @override
+  String get name => 'telescope:resume';
+
+  @override
+  String get description => 'Resume the recording of Telescope';
+
+  @override
+  String get usage => 'telescope:resume [--url=<database url>]';
+
+  @override
+  Future<void> work(TelescopeStore store, List<String> args) async {
+    if (args.isNotEmpty) throw ArgumentError('Usage: dox $usage');
+    await store.setPaused(false);
+    print('The recording is on.');
+  }
+}
+
+/// [args] as one tag, as it is stored. The tag of the pause switch is no
+/// tag of the user.
+String _tagOf(List<String> args, String usage) {
+  String tag = args.length == 1 ? fitTag(args.single.trim()) : '';
+  if (tag.isEmpty || tag.startsWith('--') || tag == TelescopeStore.pausedTag) {
+    throw ArgumentError('Usage: dox $usage');
+  }
+  return tag;
+}
+
+/// `dox telescope:monitor [tag]`: always store the entries with a tag.
+/// With no tag: print the monitored tags as JSON.
+class TelescopeMonitorCommand extends _TelescopeDbCommand {
+  TelescopeMonitorCommand({super.driver});
+
+  @override
+  String get name => 'telescope:monitor';
+
+  @override
+  String get description => 'Monitor a tag, or print the monitored tags';
+
+  @override
+  String get usage => 'telescope:monitor [tag] [--url=<database url>]';
+
+  @override
+  Future<void> work(TelescopeStore store, List<String> args) async {
+    if (args.isEmpty) {
+      var (_, Set<String> tags) = await store.state();
+      print(jsonEncode(<String, Object?>{'tags': tags.toList()..sort()}));
+      return;
+    }
+    String tag = _tagOf(args, usage);
+    await store.monitor(tag);
+    print('Telescope monitors the tag "$tag".');
+  }
+}
+
+/// `dox telescope:unmonitor <tag>`: stop monitoring a tag.
+class TelescopeUnmonitorCommand extends _TelescopeDbCommand {
+  TelescopeUnmonitorCommand({super.driver});
+
+  @override
+  String get name => 'telescope:unmonitor';
+
+  @override
+  String get description => 'Stop monitoring a tag';
+
+  @override
+  String get usage => 'telescope:unmonitor <tag> [--url=<database url>]';
+
+  @override
+  Future<void> work(TelescopeStore store, List<String> args) async {
+    String tag = _tagOf(args, usage);
+    var (_, Set<String> tags) = await store.state();
+    if (!tags.contains(tag)) {
+      throw ArgumentError('The tag "$tag" is not monitored.');
+    }
+    await store.unmonitor(tag);
+    print('Telescope does not monitor the tag "$tag" now.');
+  }
+}
+
 /// A command that prints entries as JSON, for a coding agent or a script.
 /// It reads only. The entries can hold user data (SQL values, log lines),
 /// so it runs only in the local environments.
@@ -289,7 +394,8 @@ abstract class _TelescopeReadCommand extends _TelescopeDbCommand {
 }
 
 /// `dox telescope:list [type]`: the newest entries of a type as JSON.
-/// With no type: how many entries each type has.
+/// With no type: how many entries each type has, and if the recording is
+/// paused.
 class TelescopeListCommand extends _TelescopeReadCommand {
   TelescopeListCommand({super.driver});
 
@@ -310,7 +416,9 @@ class TelescopeListCommand extends _TelescopeReadCommand {
   @override
   Future<void> work(TelescopeStore store, List<String> args) async {
     if (args.isEmpty) {
+      var (bool paused, _) = await store.state();
       _TelescopeReadCommand._print(<String, Object?>{
+        'paused': paused,
         'types': await store.typeCounts(),
       });
       return;
@@ -391,19 +499,39 @@ class TelescopeShowCommand extends _TelescopeReadCommand {
   String get description => 'Print a Telescope entry and its trace as JSON';
 
   @override
-  String get usage => 'telescope:show <id> [--url=<database url>]';
+  String get usage =>
+      'telescope:show <id> [--only=<filter>] [--url=<database url>]';
 
   /// the most rows of a trace; errors and slow spans always show
   static const int maxSpans = 200;
 
+  /// the values of `--only`: the filters of the trace on the dashboard
+  static final List<String> filters = <String>[
+    for ((String, String) f in TraceExplorer.filters) f.$1,
+  ];
+
   @override
   Future<void> work(TelescopeStore store, List<String> args) async {
-    if (args.length != 1 || args.first.startsWith('-')) {
-      throw ArgumentError('Usage: dox $usage');
+    String only = '';
+    List<String> ids = <String>[];
+    for (String arg in args) {
+      if (arg.startsWith('--only=')) {
+        only = arg.substring(7);
+        if (!filters.contains(only)) {
+          throw ArgumentError(
+            'Unknown filter "$only". Filters: ${filters.join(', ')}',
+          );
+        }
+      } else if (arg.startsWith('-')) {
+        throw ArgumentError('Unknown option "$arg". Usage: dox $usage');
+      } else {
+        ids.add(arg);
+      }
     }
-    StoredEntry? entry = await store.find(args.first);
+    if (ids.length != 1) throw ArgumentError('Usage: dox $usage');
+    StoredEntry? entry = await store.find(ids.single);
     if (entry == null) {
-      throw ArgumentError('No Telescope entry has the id "${args.first}".');
+      throw ArgumentError('No Telescope entry has the id "${ids.single}".');
     }
     String? hash = entry.familyHash;
     var (List<StoredEntry> batch, int batchTotal) = await store.batchOf(entry);
@@ -417,21 +545,29 @@ class TelescopeShowCommand extends _TelescopeReadCommand {
         'content': entry.content,
       },
       // an entry alone has no trace, as on the dashboard
-      if (batch.length > 1) 'trace': _trace(batch, batchTotal),
+      if (batch.length > 1) 'trace': _trace(batch, batchTotal, only),
     });
   }
 
-  static Map<String, Object?> _trace(List<StoredEntry> batch, int batchTotal) {
+  /// [only] filters the spans; the totals are of the whole trace
+  static Map<String, Object?> _trace(
+    List<StoredEntry> batch,
+    int batchTotal,
+    String only,
+  ) {
     List<TimelineItem> items = <TimelineItem>[
       for (StoredEntry e in batch) TimelineItem.of(e),
     ]..sort((TimelineItem a, TimelineItem b) => a.startUs.compareTo(b.startUs));
     TimelineItem? root = TimelineLayout.rootOf(items);
     TimelineLayout layout = TimelineLayout.of(items, root);
     TraceTotals totals = TraceTotals.of(items, root, layout);
-    List<TraceRow> rows = TraceExplorer.group(<TimelineItem>[
-      for (TimelineItem i in items)
-        if (!identical(i, root)) i,
-    ]);
+    List<TraceRow> rows = <TraceRow>[
+      for (TraceRow r in TraceExplorer.group(<TimelineItem>[
+        for (TimelineItem i in items)
+          if (!identical(i, root)) i,
+      ]))
+        if (r.items.any((TimelineItem i) => TraceExplorer.matches(i, only))) r,
+    ];
     List<Map<String, Object?>> spans = <Map<String, Object?>>[];
     for (int n = 0; n < rows.length; n++) {
       Map<String, Object?> span = _span(rows[n], layout);

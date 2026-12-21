@@ -5,9 +5,9 @@ description: Use when you debug a Dox (Dart) app that has dox_telescope, for exa
 
 # Debug a Dox app with Telescope
 
-`dox_telescope` records what the app does. Two commands print the records as JSON. Read them before you guess the cause or add log lines.
+`dox_telescope` records what the app does. Two commands print the records as JSON: `telescope:list` and `telescope:show`. Read the records before you guess the cause or add log lines.
 
-Run the commands in the root folder of the app. The app does not have to run, but the database must run. The commands only read.
+Run the commands in the root folder of the app. The app does not have to run, but the database must run. The two commands only read.
 
 ## Steps
 
@@ -21,7 +21,7 @@ Run the commands in the root folder of the app. The app does not have to run, bu
 ## Find an entry
 
 ```bash
-dox telescope:list                                        # the number of entries of each type
+dox telescope:list                                        # the number of entries of each type, and `paused`
 dox telescope:list exceptions --limit=5                   # the newest exceptions
 dox telescope:list requests --search="status:5*"          # the requests with a 5xx status
 dox telescope:list requests --search="path:/posts slow"   # the slow requests of a path
@@ -62,6 +62,12 @@ The newest entry is first:
 
 `dox telescope:show <id>` prints `entry` and `trace`. The `id` can be of any entry: an exception and its request have the same trace.
 
+For a long trace, show only some spans. The totals stay those of the whole trace:
+
+```bash
+dox telescope:show <id> --only=errors    # or queries, http, redis, cache, logs, slow
+```
+
 `entry.content` has the full data. These are the most useful fields:
 
 | Type | Fields |
@@ -99,6 +105,18 @@ The spans have no parent: the trace shows that a query ran in a request, not whi
 
 To record a value of your own, add `Telescope.dump(value)` and read it with `dox telescope:list dumps`. Remove the call after you find the cause.
 
+## Control the recording
+
+| Command | Use |
+| --- | --- |
+| `dox telescope:pause` | Stops the recording in all processes of the app. |
+| `dox telescope:resume` | Starts the recording again. |
+| `dox telescope:monitor` | Prints the monitored tags as JSON. |
+| `dox telescope:monitor <tag>` | Always stores the entries with this tag, for example `Auth:12` or `Post:7`. |
+| `dox telescope:unmonitor <tag>` | Stops monitoring the tag. |
+
+The app reads a change within a few seconds. These commands change the recording for everyone who uses the same database. Use them only when the user asks. If you pause the recording, start it again when you are done.
+
 ## When something does not work
 
 | Problem | Do this |
@@ -106,7 +124,7 @@ To record a value of your own, add `Telescope.dump(value)` and read it with `dox
 | `Could not find a command named "telescope:list"` | Run `dart pub get`. The app needs a version of `dox_telescope` that has the command. |
 | The command says that it runs only when `APP_ENV` is local | The app has a production environment. Do not change `APP_ENV` to get past it. Ask the user. |
 | The entries could not be read, or there is no database file | Start the database and run `dox migrate`. If the app has no migration for the tables, run `dox telescope:table` first. |
-| The entry is not there | Wait 2 seconds and try again. Make sure that `TelescopeConfig.enabled` is true and that the recording is not paused on the dashboard. Entries older than 24 hours are removed by default. |
+| The entry is not there | Wait 2 seconds and try again. Make sure that `TelescopeConfig.enabled` is true and that `paused` is false in the output of `dox telescope:list`. Entries older than 24 hours are removed by default. |
 | The tables are on another connection | Set `TELESCOPE_DATABASE_URL` in `.env`, or use `--url`. |
 
 ## Rules
