@@ -393,7 +393,46 @@ void main() {
       ];
       String html = TraceExplorer('/t').render(batch);
       expect(rowIds(html), hasLength(TraceExplorer.maxRows));
-      expect(html, contains('Showing the first 500 rows'));
+      expect(html, contains('Showing 500 rows'));
+    });
+
+    test('a long trace keeps its errors and slow spans', () {
+      List<StoredEntry> batch = <StoredEntry>[
+        root(),
+        // one group with more runs than the cap
+        for (int i = 0; i < 700; i++)
+          entry(EntryType.query, <String, Object?>{
+            'sql': 'select 1',
+            'start_us': t0 + i,
+            'duration_us': 1,
+          }, familyHash: 'h'),
+        entry(EntryType.query, <String, Object?>{
+          'sql': 'select 2',
+          'slow': true,
+          'start_us': t0 + 800,
+          'duration_us': 1,
+        }),
+        entry(EntryType.exception, <String, Object?>{
+          'class': 'Late',
+          'start_us': t0 + 900,
+        }),
+      ];
+      String html = TraceExplorer('/t').render(batch);
+      // the row of the group has no id here
+      expect(rowIds(html), hasLength(TraceExplorer.maxRows - 1));
+      expect(rowIds(html), contains('1:${batch.last.uuid}'));
+      expect(rowIds(html), contains('1:${batch[batch.length - 2].uuid}'));
+    });
+
+    test('a label never ends in half of an emoji', () {
+      for (int n = 110; n < 125; n++) {
+        String detail = TraceExplorer.labelOf(
+          entry(EntryType.log, <String, Object?>{
+            'message': '${'x' * n}😀yyyyyyyyyy',
+          }),
+        ).$2;
+        expect(utf8.decode(utf8.encode(detail)), detail);
+      }
     });
 
     test('a dispatched job links to its runs; the root shows app time', () {

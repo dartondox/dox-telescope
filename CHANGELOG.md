@@ -6,7 +6,8 @@
 - New: the skill `dox-telescope-debug` shows a coding agent how to debug an app with the two commands.
 - Fix: `dox telescope:prune` and `dox telescope:clear` do not print their SQL. Their errors go to stderr, and they do not make a SQLite file that is not there.
 - Fix: the trace of a request, job or task with more than 1,000 entries also shows the exceptions, the other errors and the slow entries after the first 1,000 (up to 100 of each).
-- Fix: a slow query with large bindings keeps its time and its `slow` mark.
+- Fix: an entry that is too large keeps its short fields, also when its texts have many quotes (like JSON in a query value or in the data of a job). A slow query keeps its SQL, its time and its `slow` mark, and a failed job keeps its error.
+- Fix: a trace of more than 500 rows shows the errors and the slow spans before the other spans.
 - Fix: a dump shows its value in the trace.
 
 ## 0.0.2

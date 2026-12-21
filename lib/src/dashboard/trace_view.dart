@@ -151,7 +151,14 @@ class TraceExplorer {
       (v == null ? '' : '$v').replaceAll(RegExp(r'\s+'), ' ').trim();
 
   static String _cut(String s, int n) =>
-      s.length <= n ? s : '${s.substring(0, n - 1)}…';
+      s.length <= n ? s : '${_head(s, n - 1)}…';
+
+  /// the first [n] characters of [s], never half of an emoji
+  static String _head(String s, int n) {
+    if (s.length <= n) return s;
+    int last = s.codeUnitAt(n - 1);
+    return s.substring(0, last >= 0xD800 && last <= 0xDBFF ? n - 1 : n);
+  }
 
   static final RegExp _table = RegExp(
     r'\b(?:from|into|update|join)\s+([`"\[]?[\w.]+[`"\]]?)',
@@ -172,7 +179,7 @@ class TraceExplorer {
     String s(String k) {
       Object? v = c[k];
       String t = v == null ? '' : '$v';
-      return _one(t.length > 300 ? t.substring(0, 300) : t);
+      return _one(_head(t, 300));
     }
 
     (String, String) out = switch (e.type) {
@@ -277,26 +284,37 @@ class TraceExplorer {
       for (MapEntry<TraceRow, String> e in groupIds.entries)
         ?e.key.first.entry.familyHash: e.value,
     };
-    {
-      int n = 0;
-      if (root != null) {
-        _drawn.add(ids[root]!);
-        n++;
-      }
-      for (TraceRow r in rows) {
+    // over the cap, the errors and then the slow rows come before the
+    // others: they are what the reader looks for. The order stays.
+    Map<TraceRow, int> runs = Map<TraceRow, int>.identity();
+    int n = root == null ? 0 : 1;
+    bool any(TraceRow r, bool Function(StoredEntry) test) =>
+        r.items.any((TimelineItem i) => test(i.entry));
+    for (List<TraceRow> part in <List<TraceRow>>[
+      <TraceRow>[
+        for (TraceRow r in rows)
+          if (any(r, isError)) r,
+      ],
+      <TraceRow>[
+        for (TraceRow r in rows)
+          if (any(r, isSlow)) r,
+      ],
+      rows,
+    ]) {
+      for (TraceRow r in part) {
         if (n >= maxRows) break;
-        if (r.isGroup) {
-          _drawn.add(groupIds[r]!);
-          n++;
-          for (TimelineItem i in r.items) {
-            if (n >= maxRows) break;
-            _drawn.add(ids[i]!);
-            n++;
-          }
-        } else {
-          _drawn.add(ids[r.first]!);
-          n++;
-        }
+        if (runs.containsKey(r)) continue;
+        n++;
+        int kids = r.isGroup ? r.items.length.clamp(0, maxRows - n) : 0;
+        runs[r] = kids;
+        n += kids;
+      }
+    }
+    if (root != null) _drawn.add(ids[root]!);
+    for (MapEntry<TraceRow, int> e in runs.entries) {
+      _drawn.add(e.key.isGroup ? groupIds[e.key]! : ids[e.key.first]!);
+      for (TimelineItem i in e.key.items.take(e.value)) {
+        _drawn.add(ids[i]!);
       }
     }
     int drawn = 0;
@@ -323,7 +341,8 @@ class TraceExplorer {
       drawn++;
     }
     for (TraceRow r in rows) {
-      if (drawn >= maxRows) break;
+      int? kids = runs[r];
+      if (kids == null) continue;
       if (r.isGroup) {
         String gid = groupIds[r]!;
         // expand: a checkbox and its label; a selected run opens it too
@@ -336,8 +355,7 @@ class TraceExplorer {
         wf.write(_groupPane(r, gid, layout, ids));
         drawn++;
         wf.write('<div class="kids">');
-        for (TimelineItem i in r.items) {
-          if (drawn >= maxRows) break;
+        for (TimelineItem i in r.items.take(kids)) {
           String id = ids[i]!;
           wf.write(radio(id));
           wf.write(_row(i, id, layout, depth: 2));
@@ -393,7 +411,7 @@ class TraceExplorer {
     out.write('</div>');
     if (drawn >= maxRows && total > maxRows) {
       out.write(
-        '<p class="note tr-cut">Showing the first $maxRows rows. '
+        '<p class="note tr-cut">Showing $maxRows rows, with the errors and the slow spans first. '
         'The tabs below list ${batch.length} entries.</p>',
       );
     }
