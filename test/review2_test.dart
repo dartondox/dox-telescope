@@ -186,6 +186,26 @@ void main() {
     expect(utf8.encode(h.json).length, lessThanOrEqualTo(4096));
   });
 
+  test('A6c: many empty maps or infinite numbers keep the short fields', () {
+    for (Object? item in <Object?>[
+      <String, Object?>{},
+      <Object?>[],
+      double.negativeInfinity,
+    ]) {
+      Shaper s = Shaper(
+        hiddenFields: <String>{},
+        maxValueBytes: 16 * 1024,
+        maxEntryBytes: 64 * 1024,
+      );
+      Map<String, Object?> out = s.shape(<String, Object?>{
+        'slow': true,
+        'list': List<Object?>.filled(30000, item),
+      });
+      expect(out['slow'], isTrue, reason: '$item');
+      expect(utf8.encode(s.json).length, lessThanOrEqualTo(64 * 1024));
+    }
+  });
+
   test('A6: a truncated entry fits, and its size is the real size', () {
     Shaper shaper = Shaper(
       hiddenFields: <String>{},

@@ -170,7 +170,10 @@ class Shaper {
     if (value == null || value is bool || value is num) {
       // the second walk counts the real length: a long id is 20 bytes
       _left -= _countEscapes ? '$value'.length + 1 : 6;
-      if (value is double && !value.isFinite) return '$value';
+      if (value is double && !value.isFinite) {
+        _left -= 2; // stored as text: its quotes
+        return '$value';
+      }
       return value;
     }
     if (value is String) {
@@ -254,7 +257,7 @@ class Shaper {
 
   Map<String, Object?> _map(Map<Object?, Object?> map, int depth) {
     Map<String, Object?> out = <String, Object?>{};
-    _left -= 2;
+    _left -= 3; // the brackets and the comma
     int seen = 0;
     for (MapEntry<Object?, Object?> e in map.entries) {
       if (_left <= 0) {
@@ -285,7 +288,7 @@ class Shaper {
 
   List<Object?> _list(Iterable<Object?> list, int depth) {
     List<Object?> out = <Object?>[];
-    _left -= 2;
+    _left -= 3; // the brackets and the comma
     int seen = 0;
     for (Object? v in list) {
       if (_left <= 0) {
