@@ -14,6 +14,12 @@ export 'src/commands/telescope_install_command.dart';
 final List<Command> commands = <Command>[
   TelescopeInstallCommand(),
   TelescopeTableCommand(),
+  TelescopeListCommand(),
+  TelescopeShowCommand(),
+  TelescopePauseCommand(),
+  TelescopeResumeCommand(),
+  TelescopeMonitorCommand(),
+  TelescopeUnmonitorCommand(),
   TelescopePruneCommand(),
   TelescopeClearCommand(),
 ];

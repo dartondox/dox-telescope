@@ -54,6 +54,10 @@ class Shaper {
 
   int _left;
 
+  /// true on the second walk of [shape]: the texts are counted with their
+  /// JSON escapes
+  bool _countEscapes = false;
+
   /// the UTF-8 bytes of the JSON of the last [shape], about
   int get used => maxEntryBytes - _left;
 
@@ -87,8 +91,27 @@ class Shaper {
       _left = maxEntryBytes - size;
       return out;
     }
-    // the estimate was too low: keep a preview. It is escaped again in
-    // the JSON, so cut until the encoded result fits.
+    // the estimate was too low: the texts have many escapes, like JSON in
+    // a query value. Walk again and count them, so only the largest texts
+    // are cut and the short fields stay.
+    int raw = rawBytes;
+    _countEscapes = true;
+    // room for the notes of the cuts
+    _left = maxEntryBytes - 1024;
+    out = _map(content, 0);
+    _countEscapes = false;
+    rawBytes = raw;
+    truncated = true;
+    text = encoder.convert(out);
+    size = utf8Length(text);
+    if (size <= maxEntryBytes) {
+      json = text;
+      searchText = valuesText(out);
+      _left = maxEntryBytes - size;
+      return out;
+    }
+    // still too long: keep a preview. It is escaped again in the JSON, so
+    // cut until the encoded result fits.
     int room = maxEntryBytes - 64;
     while (true) {
       Map<String, Object?> cut = <String, Object?>{
@@ -145,8 +168,12 @@ class Shaper {
   Object? _value(Object? value, int depth) {
     rawBytes += 16;
     if (value == null || value is bool || value is num) {
-      _left -= 6;
-      if (value is double && !value.isFinite) return '$value';
+      // the second walk counts the real length: a long id is 20 bytes
+      _left -= _countEscapes ? '$value'.length + 1 : 6;
+      if (value is double && !value.isFinite) {
+        _left -= 2; // stored as text: its quotes
+        return '$value';
+      }
       return value;
     }
     if (value is String) {
@@ -213,13 +240,24 @@ class Shaper {
     String text = safeText(raw);
     int room = _left < maxValueBytes ? _left : maxValueBytes;
     String out = cutBytes(text, room < 0 ? 0 : room);
-    _left -= utf8Length(out) + 3;
+    if (!_countEscapes) {
+      _left -= utf8Length(out) + 3;
+      return out;
+    }
+    int size = jsonLength(out);
+    while (size > _left && room > 0) {
+      // smaller each time: by the share that is too much, at least 1
+      room = _left <= 0 ? 0 : (room * _left ~/ size).clamp(0, room - 1);
+      out = cutBytes(text, room);
+      size = jsonLength(out);
+    }
+    _left -= size + 3;
     return out;
   }
 
   Map<String, Object?> _map(Map<Object?, Object?> map, int depth) {
     Map<String, Object?> out = <String, Object?>{};
-    _left -= 2;
+    _left -= 3; // the brackets and the comma
     int seen = 0;
     for (MapEntry<Object?, Object?> e in map.entries) {
       if (_left <= 0) {
@@ -230,12 +268,13 @@ class Shaper {
       seen++;
       String key = safeText('${e.key}');
       rawBytes += 2 * key.length + 32;
-      _left -= utf8Length(key) + 4;
+      _left -= (_countEscapes ? jsonLength(key) : utf8Length(key)) + 4;
       String lower = key.toLowerCase();
       Object? v = e.value;
       String Function(String url)? mask = urlMask;
       if (hiddenFields.contains(lower)) {
         out[key] = hidden;
+        _left -= hidden.length + 3;
       } else if (mask != null && v is String && urlKeys.contains(lower)) {
         // a URL: the secrets of its query go, the rest stays as it is
         rawBytes += 2 * v.length;
@@ -249,7 +288,7 @@ class Shaper {
 
   List<Object?> _list(Iterable<Object?> list, int depth) {
     List<Object?> out = <Object?>[];
-    _left -= 2;
+    _left -= 3; // the brackets and the comma
     int seen = 0;
     for (Object? v in list) {
       if (_left <= 0) {
@@ -277,6 +316,22 @@ class Shaper {
         i++;
       } else {
         n += 3;
+      }
+    }
+    return n;
+  }
+
+  /// the bytes of [text] in UTF-8 JSON, with no quotes around it
+  static int jsonLength(String text) {
+    int n = utf8Length(text);
+    for (int i = 0; i < text.length; i++) {
+      int c = text.codeUnitAt(i);
+      if (c == 0x22 || c == 0x5C) {
+        n += 1;
+      } else if (c < 0x20) {
+        // \b \t \n \f \r are two bytes, the others are \u00XX
+        bool short = c >= 8 && c <= 13 && c != 11;
+        n += short ? 1 : 5;
       }
     }
     return n;

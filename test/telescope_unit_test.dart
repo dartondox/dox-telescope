@@ -284,6 +284,33 @@ void main() {
     expect(json, contains('more fields'));
   });
 
+  test('texts with many escapes are cut, and the short fields stay', () {
+    Shaper shaper = Shaper(
+      hiddenFields: <String>{},
+      maxValueBytes: 16 * 1024,
+      maxEntryBytes: 64 * 1024,
+    );
+    for (String part in <String>['"', r'\', '\n', '\x01', '{"a":"ü😀"}']) {
+      Map<String, Object?> out = shaper.shape(<String, Object?>{
+        'sql': 'insert into t',
+        'time': 5,
+        'slow': true,
+        'bindings': <String, Object?>{
+          for (int i = 0; i < 100; i++) 'p$i': part * (16000 ~/ part.length),
+        },
+      });
+      expect(out['sql'], 'insert into t', reason: part);
+      expect(out['slow'], true, reason: part);
+      expect(out.containsKey('preview'), isFalse, reason: part);
+      expect(shaper.truncated, isTrue);
+      expect(Shaper.utf8Length(shaper.json), lessThanOrEqualTo(64 * 1024));
+      // the entry is still well filled
+      expect(Shaper.utf8Length(shaper.json), greaterThan(48 * 1024));
+    }
+    String text = 'a"\\\n\x01\b\x0Bü😀';
+    expect(Shaper.jsonLength(text), Shaper.utf8Length(jsonEncode(text)) - 2);
+  });
+
   group('startup notice', () {
     test('the address uses the server and the path of the config', () {
       StartupNotice n = StartupNotice(
@@ -401,7 +428,20 @@ void main() {
       maxEntryBytes: 64 * 1024,
     );
     shaper.shape(<String, Object?>{'a': '\x01' * 12000, 'b': 'uniqueword'});
-    expect(shaper.json, contains('"truncated":true'));
+    expect(shaper.truncated, isTrue);
+    // the search text holds a word only when the stored JSON has it
+    for (String word in <String>['uniqueword', 'more bytes']) {
+      expect(
+        shaper.searchText.contains(word),
+        shaper.json.contains(word),
+        reason: word,
+      );
+    }
+    shaper.shape(<String, Object?>{
+      'a': <String>[for (int i = 0; i < 9; i++) '\x01' * 12000],
+      'b': 'uniqueword',
+    });
+    expect(shaper.json, contains('more fields'));
     expect(shaper.json, isNot(contains('uniqueword')));
     expect(shaper.searchText, isNot(contains('uniqueword')));
   });

@@ -1,4 +1,4 @@
-import 'dart:io' show exitCode;
+import 'dart:io' show IOOverrides, Stdout, exitCode;
 import 'dart:async';
 import 'dart:convert';
 
@@ -155,6 +155,57 @@ void main() {
     expect(Counted.texts, 0);
   });
 
+  test('A6b: many long numbers or hidden keys keep the short fields', () {
+    Shaper s = Shaper(
+      hiddenFields: <String>{},
+      maxValueBytes: 16 * 1024,
+      maxEntryBytes: 64 * 1024,
+    );
+    Map<String, Object?> out = s.shape(<String, Object?>{
+      'sql': 'select * from t where id in (...)',
+      'time': 2500.0,
+      'slow': true,
+      'bindings': <int>[for (int i = 0; i < 4000; i++) 1734567890123456789 + i],
+    });
+    expect(out['slow'], isTrue);
+    expect(out.containsKey('preview'), isFalse);
+    expect(utf8.encode(s.json).length, lessThanOrEqualTo(64 * 1024));
+    Shaper h = Shaper(
+      hiddenFields: <String>{'password'},
+      maxValueBytes: 16 * 1024,
+      maxEntryBytes: 4096,
+    );
+    Map<String, Object?> o2 = h.shape(<String, Object?>{
+      'slow': true,
+      'items': <Object?>[
+        for (int i = 0; i < 400; i++)
+          <String, Object?>{'password': 'x', 'q': '"'},
+      ],
+    });
+    expect(o2['slow'], isTrue);
+    expect(utf8.encode(h.json).length, lessThanOrEqualTo(4096));
+  });
+
+  test('A6c: many empty maps or infinite numbers keep the short fields', () {
+    for (Object? item in <Object?>[
+      <String, Object?>{},
+      <Object?>[],
+      double.negativeInfinity,
+    ]) {
+      Shaper s = Shaper(
+        hiddenFields: <String>{},
+        maxValueBytes: 16 * 1024,
+        maxEntryBytes: 64 * 1024,
+      );
+      Map<String, Object?> out = s.shape(<String, Object?>{
+        'slow': true,
+        'list': List<Object?>.filled(30000, item),
+      });
+      expect(out['slow'], isTrue, reason: '$item');
+      expect(utf8.encode(s.json).length, lessThanOrEqualTo(64 * 1024));
+    }
+  });
+
   test('A6: a truncated entry fits, and its size is the real size', () {
     Shaper shaper = Shaper(
       hiddenFields: <String>{},
@@ -256,16 +307,20 @@ void main() {
 
   test('A9: a bad url or DB_CONNECTION is an error, not SQLite', () async {
     List<String> lines = <String>[];
-    await runZoned(
-      () => TelescopeClearCommand().run(<String>['--url=nope://x']),
-      zoneSpecification: ZoneSpecification(
-        print: (Zone self, ZoneDelegate parent, Zone zone, String line) =>
-            lines.add(line),
+    FakeStderr errors = FakeStderr();
+    await IOOverrides.runZoned(
+      () => runZoned(
+        () => TelescopeClearCommand().run(<String>['--url=nope://x']),
+        zoneSpecification: ZoneSpecification(
+          print: (Zone self, ZoneDelegate parent, Zone zone, String line) =>
+              lines.add(line),
+        ),
       ),
+      stderr: () => errors,
     );
     expect(exitCode, isNot(0));
-    expect(lines.join(), contains('not valid'));
-    expect(lines.join(), isNot(contains('Removed')));
+    expect(errors.lines.join(), contains('not valid'));
+    expect(lines, isEmpty);
     exitCode = 0;
   });
 
@@ -366,4 +421,15 @@ class _Ch implements NotificationChannel {
 
   @override
   Future<void> send(Object notifiable, Notification notification) async {}
+}
+
+/// keeps what a command writes to stderr
+class FakeStderr implements Stdout {
+  final List<String> lines = <String>[];
+
+  @override
+  void writeln([Object? object = '']) => lines.add('$object');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -5,6 +5,7 @@ import 'code_views.dart';
 import 'html.dart';
 import 'icons.dart';
 import 'timeline.dart';
+import 'trace_totals.dart';
 
 /// One row of the waterfall: one entry, or a group of the same query.
 class TraceRow {
@@ -150,7 +151,14 @@ class TraceExplorer {
       (v == null ? '' : '$v').replaceAll(RegExp(r'\s+'), ' ').trim();
 
   static String _cut(String s, int n) =>
-      s.length <= n ? s : '${s.substring(0, n - 1)}…';
+      s.length <= n ? s : '${_head(s, n - 1)}…';
+
+  /// the first [n] characters of [s], never half of an emoji
+  static String _head(String s, int n) {
+    if (s.length <= n) return s;
+    int last = s.codeUnitAt(n - 1);
+    return s.substring(0, last >= 0xD800 && last <= 0xDBFF ? n - 1 : n);
+  }
 
   static final RegExp _table = RegExp(
     r'\b(?:from|into|update|join)\s+([`"\[]?[\w.]+[`"\]]?)',
@@ -171,7 +179,7 @@ class TraceExplorer {
     String s(String k) {
       Object? v = c[k];
       String t = v == null ? '' : '$v';
-      return _one(t.length > 300 ? t.substring(0, 300) : t);
+      return _one(_head(t, 300));
     }
 
     (String, String) out = switch (e.type) {
@@ -191,6 +199,7 @@ class TraceExplorer {
       ),
       EntryType.schedule => ('task ${s('name')}', s('expression')),
       EntryType.model => ('model ${s('model')} ${s('action')}', '#${s('key')}'),
+      EntryType.dump => ('dump', s('dump')),
       EntryType.mail => ('mail', s('subject')),
       EntryType.view => ('view ${s('name')}', ''),
       EntryType.gate => ('gate ${s('ability')}', s('result')),
@@ -275,26 +284,44 @@ class TraceExplorer {
       for (MapEntry<TraceRow, String> e in groupIds.entries)
         ?e.key.first.entry.familyHash: e.value,
     };
-    {
-      int n = 0;
-      if (root != null) {
-        _drawn.add(ids[root]!);
+    // over the cap, the errors and then the slow rows come before the
+    // others: they are what the reader looks for. A group in those passes
+    // takes only its row and its failed or slow runs; its other runs get
+    // a place only after every such row has one. The order stays.
+    Map<TraceRow, Set<TimelineItem>> runs =
+        Map<TraceRow, Set<TimelineItem>>.identity();
+    int n = root == null ? 0 : 1;
+    void take(TraceRow r, bool Function(StoredEntry)? test) {
+      Set<TimelineItem>? kids = runs[r];
+      if (kids == null) {
+        if (n >= maxRows) return;
+        runs[r] = kids = Set<TimelineItem>.identity();
         n++;
       }
-      for (TraceRow r in rows) {
-        if (n >= maxRows) break;
-        if (r.isGroup) {
-          _drawn.add(groupIds[r]!);
-          n++;
-          for (TimelineItem i in r.items) {
-            if (n >= maxRows) break;
-            _drawn.add(ids[i]!);
-            n++;
-          }
-        } else {
-          _drawn.add(ids[r.first]!);
-          n++;
-        }
+      if (!r.isGroup) return;
+      for (TimelineItem i in r.items) {
+        if (n >= maxRows) return;
+        if ((test == null || test(i.entry)) && kids.add(i)) n++;
+      }
+    }
+
+    for (TraceRow r in rows) {
+      if (r.items.any((TimelineItem i) => isError(i.entry))) take(r, isError);
+    }
+    for (TraceRow r in rows) {
+      if (r.items.any((TimelineItem i) => isSlow(i.entry))) take(r, isSlow);
+    }
+    for (TraceRow r in rows) {
+      if (!runs.containsKey(r)) take(r, (StoredEntry e) => false);
+    }
+    for (TraceRow r in rows) {
+      if (runs.containsKey(r)) take(r, null);
+    }
+    if (root != null) _drawn.add(ids[root]!);
+    for (MapEntry<TraceRow, Set<TimelineItem>> e in runs.entries) {
+      _drawn.add(e.key.isGroup ? groupIds[e.key]! : ids[e.key.first]!);
+      for (TimelineItem i in e.value) {
+        _drawn.add(ids[i]!);
       }
     }
     int drawn = 0;
@@ -321,7 +348,8 @@ class TraceExplorer {
       drawn++;
     }
     for (TraceRow r in rows) {
-      if (drawn >= maxRows) break;
+      Set<TimelineItem>? kids = runs[r];
+      if (kids == null) continue;
       if (r.isGroup) {
         String gid = groupIds[r]!;
         // expand: a checkbox and its label; a selected run opens it too
@@ -335,7 +363,7 @@ class TraceExplorer {
         drawn++;
         wf.write('<div class="kids">');
         for (TimelineItem i in r.items) {
-          if (drawn >= maxRows) break;
+          if (!kids.contains(i)) continue;
           String id = ids[i]!;
           wf.write(radio(id));
           wf.write(_row(i, id, layout, depth: 2));
@@ -360,7 +388,8 @@ class TraceExplorer {
     StringBuffer out = StringBuffer(
       '<section class="card trace" id="timeline">',
     );
-    out.write(_header(items, root, layout, rest));
+    TraceTotals totals = TraceTotals.of(items, root, layout);
+    out.write(_header(root, totals));
     int? whole = batchTotal;
     if (whole != null && whole > batch.length) {
       out.write(
@@ -368,7 +397,7 @@ class TraceExplorer {
         '${batch.length} of $whole entries, and the totals cover the shown entries.</p>',
       );
     }
-    out.write(_flags(all, groupIds, ids, root));
+    out.write(_flags(all, groupIds, ids, root, totals));
     out.write(_filterBar(rest));
     // one grid: the axis and the rows in the first column; a selected
     // pane fills the second column next to all rows. --rows: the most
@@ -390,7 +419,7 @@ class TraceExplorer {
     out.write('</div>');
     if (drawn >= maxRows && total > maxRows) {
       out.write(
-        '<p class="note tr-cut">Showing the first $maxRows rows. '
+        '<p class="note tr-cut">Showing $maxRows rows, with the errors and the slow spans first. '
         'The tabs below list ${batch.length} entries.</p>',
       );
     }
@@ -464,52 +493,15 @@ class TraceExplorer {
     return gaps;
   }
 
-  String _header(
-    List<TimelineItem> items,
-    TimelineItem? root,
-    TimelineLayout layout,
-    List<TimelineItem> rest,
-  ) {
-    int total = root?.durationUs ?? layout.totalUs;
+  String _header(TimelineItem? root, TraceTotals totals) {
+    int total = totals.totalUs;
     String name = root == null ? 'Batch' : _labelOf(root.entry).$1;
     Object? status = root?.entry.content['status'];
-    int queries = rest
-        .where((TimelineItem i) => i.entry.type == EntryType.query)
-        .length;
-    int errors = items.where((TimelineItem i) => isError(i.entry)).length;
+    int errors = totals.errors;
     // busy time: the union of the spans of a type, so parallel spans
     // count once; app time: the time that no span covers
-    Map<String, List<(int, int)>> spans = <String, List<(int, int)>>{
-      'query': <(int, int)>[],
-      'http': <(int, int)>[],
-      'redis': <(int, int)>[],
-    };
-    Map<String, int> summed = <String, int>{'query': 0, 'http': 0, 'redis': 0};
-    List<(int, int)> everything = <(int, int)>[];
-    for (TimelineItem i in rest) {
-      if (!i.isBar) continue;
-      (int, int) span = (
-        (i.startUs - layout.startUs).clamp(0, layout.totalUs),
-        (i.startUs - layout.startUs + i.durationUs!).clamp(0, layout.totalUs),
-      );
-      everything.add(span);
-      String? k = switch (i.entry.type) {
-        EntryType.query => 'query',
-        EntryType.httpClient => 'http',
-        EntryType.redis => 'redis',
-        _ => null,
-      };
-      if (k != null) {
-        spans[k]!.add(span);
-        summed[k] = summed[k]! + i.durationUs!;
-      }
-    }
-    Map<String, int> sums = <String, int>{
-      for (MapEntry<String, List<(int, int)>> e in spans.entries)
-        e.key: busyUs(e.value),
-    };
-    int app = total - busyUs(everything);
-    if (app < 0) app = 0;
+    Map<String, int> sums = totals.busyUs;
+    int app = totals.appUs;
     int used = sums.values.fold(0, (int a, int b) => a + b);
     // two types at the same time can still add up past the total
     int scale = used + app > total ? used + app : total;
@@ -525,8 +517,8 @@ class TraceExplorer {
     out.write(
       '<div><dt>Duration</dt><dd>${Html.esc(durationText(total))}</dd></div>',
     );
-    out.write('<div><dt>Spans</dt><dd>${items.length}</dd></div>');
-    out.write('<div><dt>Queries</dt><dd>$queries</dd></div>');
+    out.write('<div><dt>Spans</dt><dd>${totals.spans}</dd></div>');
+    out.write('<div><dt>Queries</dt><dd>${totals.queries}</dd></div>');
     out.write(
       '<div><dt>Errors</dt><dd${errors > 0 ? ' class="bad"' : ''}>$errors</dd></div>',
     );
@@ -551,7 +543,7 @@ class TraceExplorer {
     for (var (String k, String label, int us) in parts) {
       if (us == 0 && k != 'app') continue;
       int pct = total == 0 ? 0 : (us * 100 / total).round().clamp(0, 100);
-      int sum = summed[k] ?? 0;
+      int sum = totals.summedUs[k] ?? 0;
       // spans that ran at the same time: their summed time too
       String parallel = sum > us
           ? '<span class="dim"> (${Html.esc(durationText(sum))} summed, in parallel)</span>'
@@ -571,6 +563,7 @@ class TraceExplorer {
     Map<TraceRow, String> groupIds,
     Map<TimelineItem, String> ids,
     TimelineItem? root,
+    TraceTotals totals,
   ) {
     List<String> flags = <String>[];
     for (TraceRow r in all) {
@@ -581,15 +574,7 @@ class TraceExplorer {
         '${_pick(groupIds[r], r.first.entry, '${Html.esc(_labelOf(r.first.entry).$1)} ×${r.items.length}')}</span>',
       );
     }
-    TimelineItem? slowest;
-    for (TraceRow r in all) {
-      for (TimelineItem i in r.items) {
-        if (i.isBar &&
-            (slowest == null || i.durationUs! > slowest.durationUs!)) {
-          slowest = i;
-        }
-      }
-    }
+    TimelineItem? slowest = totals.slowest;
     if (slowest != null) {
       int total = root?.durationUs ?? 0;
       flags.add(

@@ -85,7 +85,7 @@ A query that ran more than one time is one row with the count, for example `SELE
 
 Click a row to see its details in the panel next to the trace. The page stays where it is, and the history of the browser does not change: the **Back** button of the browser goes back to the list. The arrow keys and the space bar also select a row. Click **×** to close the panel. Click **Open full entry** to go to the page of the entry. Use **Link to this span** to get a link that opens the page with this span. On a small screen, the panel opens at the bottom of the screen.
 
-The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The page loads a maximum of 1,000 entries of a batch, and always the request, job or task. When a batch has more entries, the trace tells you, and its totals are for the shown entries. The page of each other entry of the batch has a link to the trace.
+The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The errors and the slow spans come first, then the other spans from the start. The page loads a maximum of 1,000 entries of a batch, and always the request, job or task. After these, it also loads up to 100 exceptions, 100 other errors and 100 slow entries. When a batch has more entries, the trace tells you, and its totals are for the shown entries. The page of each other entry of the batch has a link to the trace.
 
 Each entry stores its start and its duration in microseconds, in the columns `start_us` and `duration_us`. Telescope reads the clock one time for each entry. An entry with no start shows as a diamond at its record time.
 
@@ -266,6 +266,68 @@ Telescope.record(PaymentEntry(order.id, 1200));
 
 Telescope hides the hidden fields and cuts the long values of your entry, the same as for its own entries. The `EventWatcher` of `defaultWatchers()` turns on the Events page for the type `event`. If you give your own `watchers` list, add `EventWatcher()` to it.
 
+## Read the entries from the command line
+
+A coding agent (for example Claude Code or Cursor) can not read the dashboard easily. Two commands print the same data as JSON. The app does not have to run. The database must run.
+
+```bash
+dox telescope:list
+dox telescope:list exceptions
+dox telescope:list requests --search="status:500" --limit=10 --page=2
+dox telescope:show <id>
+```
+
+`telescope:list` with no type prints the number of entries of each type, and if the recording is paused. With a type, it prints the newest entries. The type is the name in the URL of the list page, for example `requests`, `queries` or `client-requests`. `--search` takes the terms of the search box. The default `--limit` is 20 and the maximum is 200.
+
+`telescope:show` prints one entry in full. It also prints the trace of its request, job or task:
+
+| Key | Value |
+| --- | --- |
+| `root` | The request, job or task. |
+| `total_ms` | The total time. |
+| `time_ms` | The time in queries (`query`), HTTP calls (`http`), Redis (`redis`) and the app (`app`). |
+| `queries`, `errors` | The number of queries and of errors. |
+| `slowest` | The slowest span. |
+| `spans` | The spans in the order of their start time. A query that ran more than one time is one span with a `count` and the total time of its runs. Its `id` is the first slow run, if there is one. |
+
+Each span has an `id`. Give it to `telescope:show` to see that entry in full. The trace shows the first 200 spans. It always shows the errors and the slow spans. `spans_left_out` is the number of the other spans.
+
+To see only some spans, use `--only` with a filter of the trace: `queries`, `http`, `redis`, `cache`, `logs`, `errors` or `slow`. The totals do not change:
+
+```bash
+dox telescope:show <id> --only=errors
+```
+
+The command reads the first 1,000 entries of a request, job or task, and after these up to 100 exceptions, 100 other errors and 100 slow entries. When there are more, `entries_read` and `entries_total` show the two numbers. An entry that is alone has no `trace`.
+
+When a command fails, the message goes to stderr and the exit code is 1.
+
+Telescope writes new entries after `flushInterval` (1 second). Wait for that time before you read a new request.
+
+`telescope:list` and `telescope:show` only read. They use the same database as the commands in [Cleanup](#cleanup). They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+
+The package has a skill for coding agents, `dox-telescope-debug`. It shows the agent how to use the commands. Install it in your app:
+
+```bash
+dart run skills@ get
+```
+
+WARNING: Telescope does not hide the values of SQL queries, the text of log lines and the messages of exceptions. An agent can send this data to its AI provider. Do not use the commands on a database with the data of real users.
+
+## Pause and monitor from the command line
+
+These commands do the same as the pause button and the Monitoring page of the dashboard:
+
+```bash
+dox telescope:pause
+dox telescope:resume
+dox telescope:monitor             # print the monitored tags as JSON
+dox telescope:monitor Auth:12     # monitor a tag
+dox telescope:unmonitor Auth:12
+```
+
+The running app reads the change within a few seconds. The commands use the same database as the commands in [Cleanup](#cleanup), and they run in all environments.
+
 ## Cleanup
 
 Each isolate removes old entries (`pruneHours`, `maxEntries`) every 5 to 10 minutes, after a write. The time has a random part, so the isolates do not remove entries at the same time. Telescope removes 500 rows in each query, and the writes do not wait for it.
@@ -315,6 +377,7 @@ The value shows on the Dumps page, in the batch of the request. When Telescope i
 - The output of a scheduled task. The scheduler collects the output of a process task only when the task has `onOutput()`. Telescope does not turn that on, because it changes how the task runs. The error of a failed task is recorded.
 - Events: Dox has no event bus.
 - Requests that match no route (404).
+- An SQL query that fails. Its exception is recorded.
 - Errors with a 4xx status. Dox does not report them.
 
 ## License

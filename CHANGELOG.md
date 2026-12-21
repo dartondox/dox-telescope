@@ -1,3 +1,15 @@
+## Unreleased
+
+- New: `dox telescope:list [type]` and `dox telescope:show <id>` print entries as JSON, for coding agents and scripts. `telescope:show` also prints the trace of the request, job or task: the time in queries, HTTP calls, Redis and the app, the slowest span, the errors and the queries that ran more than one time. The two commands only read. They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+- New: `dox telescope:show <id> --only=<filter>` shows only some spans of the trace: `queries`, `http`, `redis`, `cache`, `logs`, `errors` or `slow`.
+- New: `dox telescope:pause`, `telescope:resume`, `telescope:monitor [tag]` and `telescope:unmonitor <tag>`. They do the same as the pause button and the Monitoring page of the dashboard.
+- New: the skill `dox-telescope-debug` shows a coding agent how to debug an app with the two commands.
+- Fix: `dox telescope:prune` and `dox telescope:clear` do not print their SQL. Their errors go to stderr, and they do not make a SQLite file that is not there.
+- Fix: the trace of a request, job or task with more than 1,000 entries also shows the exceptions, the other errors and the slow entries after the first 1,000 (up to 100 of each).
+- Fix: an entry that is too large keeps its short fields, also when its texts have many quotes (like JSON in a query value or in the data of a job). A slow query keeps its SQL, its time and its `slow` mark, and a failed job keeps its error.
+- Fix: a trace of more than 500 rows shows the errors and the slow spans before the other spans.
+- Fix: a dump shows its value in the trace.
+
 ## 0.0.2
 
 - New: `telescope:install` command. `dox add telescope` runs it. It writes `lib/config/telescope.dart`, `lib/providers/telescope_provider.dart` and the migration of the tables. It adds `dox_core` if the app does not have it, adds `dox_builder` and `build_runner`, and runs `build_runner`. It writes the migration only when the app has `dox_migration`. It does not change a file that is already there, and it does not write a provider when a class in `lib/` already extends `TelescopeProvider`.

@@ -58,9 +58,11 @@ class QueryWatcher extends Watcher {
       <String, Object?>{
         'connection': e.connection,
         'sql': Telescope.cut(e.sql),
-        'bindings': e.bindings,
+        // before the bindings: large bindings can fill the entry, and the
+        // fields after them are cut
         'time': ms,
         'slow': slow,
+        'bindings': e.bindings,
       },
       tags: <String>[if (slow) 'slow'],
       // the same SQL twice in one request is a duplicate

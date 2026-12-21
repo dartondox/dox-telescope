@@ -1272,6 +1272,16 @@ void main() {
             batchId: 'big',
             times: <String, Object?>{'start_us': 900, 'duration_us': 9000},
           ),
+          IncomingEntry(EntryType.exception, <String, Object?>{
+            'class': 'E',
+            'message': 'late',
+          }, batchId: 'big'),
+          IncomingEntry(
+            EntryType.httpClient,
+            <String, Object?>{'method': 'GET', 'url': 'u', 'status': 503},
+            batchId: 'big',
+            tags: <String>['status:503'],
+          ),
         ];
         await store.insert(rows);
         StoredEntry query = (await store.list(
@@ -1279,7 +1289,14 @@ void main() {
           perPage: 1,
         )).single;
         var (List<StoredEntry> batch, int total) = await store.batchOf(query);
-        expect(total, 1161);
+        expect(total, 1163);
+        expect(
+          batch.where(
+            (StoredEntry e) =>
+                e.type == EntryType.exception || e.type == EntryType.httpClient,
+          ),
+          hasLength(2),
+        );
         expect(
           batch.where((StoredEntry e) => e.type == EntryType.request),
           hasLength(1),

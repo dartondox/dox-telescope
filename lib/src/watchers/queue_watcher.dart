@@ -157,8 +157,10 @@ class JobWatcher extends Watcher {
             ? null
             : watch.elapsedMicroseconds / 1000,
         'delay': delay?.inSeconds,
-        'data': job == null ? null : _data(job),
+        // before the data: large data can fill the entry, and the fields
+        // after it are cut
         'error': error == null ? null : Telescope.cut('$error'),
+        'data': job == null ? null : _data(job),
       },
       tags: <String>[status, if (job != null) '${job.runtimeType}'],
       batchId: batch,
