@@ -1,3 +1,8 @@
+## Unreleased
+
+- New: `dox telescope:list [type]` and `dox telescope:show <id>` print entries as JSON, for coding agents and scripts. `telescope:show` also prints the trace of the request, job or task: the time in queries, HTTP calls, Redis and the app, the slowest span, the errors and the queries that ran more than one time. The two commands only read. They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+- Fix: `dox telescope:prune` and `dox telescope:clear` do not print their SQL.
+
 ## 0.0.2
 
 - New: `telescope:install` command. `dox add telescope` runs it. It writes `lib/config/telescope.dart`, `lib/providers/telescope_provider.dart` and the migration of the tables. It adds `dox_core` if the app does not have it, adds `dox_builder` and `build_runner`, and runs `build_runner`. It writes the migration only when the app has `dox_migration`. It does not change a file that is already there, and it does not write a provider when a class in `lib/` already extends `TelescopeProvider`.

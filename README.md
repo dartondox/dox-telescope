@@ -266,6 +266,38 @@ Telescope.record(PaymentEntry(order.id, 1200));
 
 Telescope hides the hidden fields and cuts the long values of your entry, the same as for its own entries. The `EventWatcher` of `defaultWatchers()` turns on the Events page for the type `event`. If you give your own `watchers` list, add `EventWatcher()` to it.
 
+## Read the entries from the command line
+
+A coding agent (for example Claude Code or Cursor) can not read the dashboard easily. Two commands print the same data as JSON. The app does not have to run. The database must run.
+
+```bash
+dox telescope:list
+dox telescope:list exceptions
+dox telescope:list requests --search="status:500" --limit=10 --page=2
+dox telescope:show <id>
+```
+
+`telescope:list` with no type prints the number of entries of each type. With a type, it prints the newest entries. The type is the name in the URL of the list page, for example `requests`, `queries` or `client-requests`. `--search` takes the terms of the search box. The default `--limit` is 20 and the maximum is 200.
+
+`telescope:show` prints one entry in full. It also prints the trace of its request, job or task:
+
+| Key | Value |
+| --- | --- |
+| `root` | The request, job or task. |
+| `total_ms` | The total time. |
+| `time_ms` | The time in queries (`query`), HTTP calls (`http`), Redis (`redis`) and the app (`app`). |
+| `queries`, `errors` | The number of queries and of errors. |
+| `slowest` | The slowest span. |
+| `spans` | The spans in the order of their start time. A query that ran more than one time is one span with a `count` and the total time of its runs. |
+
+Each span has an `id`. Give it to `telescope:show` to see that entry in full. The trace shows the first 200 spans. It always shows the errors and the slow spans. `spans_left_out` is the number of the other spans.
+
+Telescope writes new entries after `flushInterval` (1 second). Wait for that time before you read a new request.
+
+The commands only read. They use the same database as the commands in [Cleanup](#cleanup). They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+
+WARNING: Telescope does not hide the values of SQL queries, the text of log lines and the messages of exceptions. An agent can send this data to its AI provider. Do not use the commands on a database with the data of real users.
+
 ## Cleanup
 
 Each isolate removes old entries (`pruneHours`, `maxEntries`) every 5 to 10 minutes, after a write. The time has a random part, so the isolates do not remove entries at the same time. Telescope removes 500 rows in each query, and the writes do not wait for it.

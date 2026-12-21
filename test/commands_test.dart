@@ -1,6 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dox_core/command.dart';
+import 'package:dox_core/dox_core.dart' show Env;
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/commands.dart';
 import 'package:dox_telescope/dox_telescope.dart';
@@ -25,6 +28,8 @@ void main() {
     expect(commands.map((Command c) => c.name), <String>[
       'telescope:install',
       'telescope:table',
+      'telescope:list',
+      'telescope:show',
       'telescope:prune',
       'telescope:clear',
     ]);
@@ -96,5 +101,199 @@ void main() {
     await db.close();
     await TelescopeClearCommand().run(<String>['--url=sqlite://$file']);
     expect(exitCode, 0);
+  });
+
+  group('telescope:list and telescope:show', () {
+    late DBDriver db;
+    late TelescopeStore store;
+    late Map<String, String> envBefore;
+
+    setUp(() async {
+      envBefore = Env().env;
+      Env().env = <String, String>{'APP_ENV': 'local'};
+      SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
+      db = SqlQueryBuilder().getDBDriver();
+      await remakeTables('sqlite');
+      store = TelescopeStore(null);
+      // the default of dox_orm: its SQL log must not get into the JSON
+      SqlQueryBuilder().debug = true;
+    });
+
+    tearDown(() {
+      expect(SqlQueryBuilder().debug, isTrue);
+      SqlQueryBuilder().debug = false;
+      Env().env = envBefore;
+    });
+
+    /// what [command] prints
+    Future<String> output(Command command, List<String> args) async {
+      StringBuffer out = StringBuffer();
+      await runZoned(
+        () => command.run(args),
+        zoneSpecification: ZoneSpecification(
+          print: (Zone a, ZoneDelegate b, Zone c, String line) =>
+              out.writeln(line),
+        ),
+      );
+      return out.toString().trim();
+    }
+
+    Future<Map<String, dynamic>> json(
+      Command command,
+      List<String> args,
+    ) async => jsonDecode(await output(command, args)) as Map<String, dynamic>;
+
+    IncomingEntry make(
+      EntryType type,
+      Map<String, Object?> content,
+      int startMs, {
+      int? ms,
+      String? hash,
+      List<String>? tags,
+    }) => IncomingEntry(
+      type,
+      content,
+      batchId: 'b1',
+      familyHash: hash,
+      tags: tags,
+      times: <String, Object?>{
+        'start_us': 1000000 + startMs * 1000,
+        if (ms != null) 'duration_us': ms * 1000,
+      },
+    );
+
+    test('list prints the types, then the entries that match', () async {
+      await store.insert(<IncomingEntry>[
+        for (int status in <int>[200, 500, 500])
+          make(
+            EntryType.request,
+            <String, Object?>{'method': 'GET', 'uri': '/a', 'status': status},
+            0,
+            ms: 5,
+          ),
+      ]);
+      expect(
+        await json(TelescopeListCommand(driver: db), <String>[]),
+        <String, dynamic>{
+          'types': <String, dynamic>{'requests': 3},
+        },
+      );
+      Map<String, dynamic> out = await json(
+        TelescopeListCommand(driver: db),
+        <String>['requests', '--search=status:500', '--limit=1'],
+      );
+      expect(out['total'], 2);
+      Map<String, dynamic> first =
+          (out['entries'] as List<dynamic>).single as Map<String, dynamic>;
+      expect(first['label'], 'GET /a');
+      expect(first['duration_ms'], 5);
+      expect(first['error'], true);
+    });
+
+    test('show prints the entry and the trace of its batch', () async {
+      IncomingEntry error = make(
+        EntryType.exception,
+        <String, Object?>{'class': 'StateError', 'message': 'boom'},
+        90,
+        hash: 'e1',
+        tags: <String>['x:1'],
+      );
+      Map<String, Object?> sql = <String, Object?>{
+        'sql': 'select * from posts',
+      };
+      await store.insert(<IncomingEntry>[
+        make(EntryType.query, sql, 10, ms: 10, hash: 'q1'),
+        make(EntryType.query, sql, 20, ms: 20, hash: 'q1'),
+        make(EntryType.redis, <String, Object?>{'command': 'get a'}, 50, ms: 5),
+        error,
+        make(
+          EntryType.request,
+          <String, Object?>{'method': 'GET', 'uri': '/a', 'status': 500},
+          0,
+          ms: 100,
+        ),
+      ]);
+      Map<String, dynamic> out = await json(
+        TelescopeShowCommand(driver: db),
+        <String>[error.uuid],
+      );
+      Map<String, dynamic> entry = out['entry'] as Map<String, dynamic>;
+      expect(entry['content'], containsPair('message', 'boom'));
+      expect(entry['tags'], <String>['x:1']);
+      expect(entry['occurrences'], 1);
+      Map<String, dynamic> trace = out['trace'] as Map<String, dynamic>;
+      expect((trace['root'] as Map<String, dynamic>)['label'], 'GET /a');
+      expect(trace['total_ms'], 100);
+      expect(trace['time_ms'], <String, num>{
+        'query': 30,
+        'http': 0,
+        'redis': 5,
+        'app': 65,
+      });
+      expect(trace['queries'], 2);
+      expect(trace['errors'], 2);
+      expect((trace['slowest'] as Map<String, dynamic>)['duration_ms'], 20);
+      List<dynamic> spans = trace['spans'] as List<dynamic>;
+      expect(spans, hasLength(3));
+      expect(spans.first, containsPair('count', 2));
+      expect(spans.first, containsPair('duration_ms', 30));
+      expect(spans.first, containsPair('start_ms', 10));
+      expect(spans.last, containsPair('error', true));
+    });
+
+    test('a long trace is cut, but keeps its errors', () async {
+      IncomingEntry last = make(EntryType.exception, <String, Object?>{
+        'class': 'E',
+      }, 900);
+      await store.insert(<IncomingEntry>[
+        for (int i = 0; i < TelescopeShowCommand.maxSpans + 5; i++)
+          make(EntryType.log, <String, Object?>{'message': '$i'}, i),
+        last,
+      ]);
+      Map<String, dynamic> trace =
+          (await json(TelescopeShowCommand(driver: db), <String>[
+                last.uuid,
+              ]))['trace']
+              as Map<String, dynamic>;
+      List<dynamic> spans = trace['spans'] as List<dynamic>;
+      expect(spans, hasLength(TelescopeShowCommand.maxSpans + 1));
+      expect(spans.last, containsPair('id', last.uuid));
+      expect(trace['spans_left_out'], 5);
+    });
+
+    test('a wrong argument fails', () async {
+      for (List<String> args in <List<String>>[
+        <String>['nope'],
+        <String>['logs', '--limit=0'],
+        <String>['logs', '--nope'],
+      ]) {
+        exitCode = 0;
+        await output(TelescopeListCommand(driver: db), args);
+        expect(exitCode, 1, reason: '$args');
+      }
+      for (List<String> args in <List<String>>[
+        <String>[],
+        <String>['missing'],
+      ]) {
+        exitCode = 0;
+        await output(TelescopeShowCommand(driver: db), args);
+        expect(exitCode, 1, reason: '$args');
+      }
+    });
+
+    test('they do not run outside the local environments', () async {
+      await store.insert(<IncomingEntry>[
+        make(EntryType.log, <String, Object?>{'message': 'private'}, 0),
+      ]);
+      for (String name in <String>['production', '']) {
+        Env().env = <String, String>{'APP_ENV': name};
+        exitCode = 0;
+        String out = await output(TelescopeListCommand(driver: db), <String>[
+          'logs',
+        ]);
+        expect(exitCode, 1);
+        expect(out, isNot(contains('private')));
+      }
+    });
   });
 }

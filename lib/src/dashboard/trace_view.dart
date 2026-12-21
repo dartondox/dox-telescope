@@ -5,6 +5,7 @@ import 'code_views.dart';
 import 'html.dart';
 import 'icons.dart';
 import 'timeline.dart';
+import 'trace_totals.dart';
 
 /// One row of the waterfall: one entry, or a group of the same query.
 class TraceRow {
@@ -360,7 +361,8 @@ class TraceExplorer {
     StringBuffer out = StringBuffer(
       '<section class="card trace" id="timeline">',
     );
-    out.write(_header(items, root, layout, rest));
+    TraceTotals totals = TraceTotals.of(items, root, layout);
+    out.write(_header(root, totals));
     int? whole = batchTotal;
     if (whole != null && whole > batch.length) {
       out.write(
@@ -368,7 +370,7 @@ class TraceExplorer {
         '${batch.length} of $whole entries, and the totals cover the shown entries.</p>',
       );
     }
-    out.write(_flags(all, groupIds, ids, root));
+    out.write(_flags(all, groupIds, ids, root, totals));
     out.write(_filterBar(rest));
     // one grid: the axis and the rows in the first column; a selected
     // pane fills the second column next to all rows. --rows: the most
@@ -464,52 +466,15 @@ class TraceExplorer {
     return gaps;
   }
 
-  String _header(
-    List<TimelineItem> items,
-    TimelineItem? root,
-    TimelineLayout layout,
-    List<TimelineItem> rest,
-  ) {
-    int total = root?.durationUs ?? layout.totalUs;
+  String _header(TimelineItem? root, TraceTotals totals) {
+    int total = totals.totalUs;
     String name = root == null ? 'Batch' : _labelOf(root.entry).$1;
     Object? status = root?.entry.content['status'];
-    int queries = rest
-        .where((TimelineItem i) => i.entry.type == EntryType.query)
-        .length;
-    int errors = items.where((TimelineItem i) => isError(i.entry)).length;
+    int errors = totals.errors;
     // busy time: the union of the spans of a type, so parallel spans
     // count once; app time: the time that no span covers
-    Map<String, List<(int, int)>> spans = <String, List<(int, int)>>{
-      'query': <(int, int)>[],
-      'http': <(int, int)>[],
-      'redis': <(int, int)>[],
-    };
-    Map<String, int> summed = <String, int>{'query': 0, 'http': 0, 'redis': 0};
-    List<(int, int)> everything = <(int, int)>[];
-    for (TimelineItem i in rest) {
-      if (!i.isBar) continue;
-      (int, int) span = (
-        (i.startUs - layout.startUs).clamp(0, layout.totalUs),
-        (i.startUs - layout.startUs + i.durationUs!).clamp(0, layout.totalUs),
-      );
-      everything.add(span);
-      String? k = switch (i.entry.type) {
-        EntryType.query => 'query',
-        EntryType.httpClient => 'http',
-        EntryType.redis => 'redis',
-        _ => null,
-      };
-      if (k != null) {
-        spans[k]!.add(span);
-        summed[k] = summed[k]! + i.durationUs!;
-      }
-    }
-    Map<String, int> sums = <String, int>{
-      for (MapEntry<String, List<(int, int)>> e in spans.entries)
-        e.key: busyUs(e.value),
-    };
-    int app = total - busyUs(everything);
-    if (app < 0) app = 0;
+    Map<String, int> sums = totals.busyUs;
+    int app = totals.appUs;
     int used = sums.values.fold(0, (int a, int b) => a + b);
     // two types at the same time can still add up past the total
     int scale = used + app > total ? used + app : total;
@@ -525,8 +490,8 @@ class TraceExplorer {
     out.write(
       '<div><dt>Duration</dt><dd>${Html.esc(durationText(total))}</dd></div>',
     );
-    out.write('<div><dt>Spans</dt><dd>${items.length}</dd></div>');
-    out.write('<div><dt>Queries</dt><dd>$queries</dd></div>');
+    out.write('<div><dt>Spans</dt><dd>${totals.spans}</dd></div>');
+    out.write('<div><dt>Queries</dt><dd>${totals.queries}</dd></div>');
     out.write(
       '<div><dt>Errors</dt><dd${errors > 0 ? ' class="bad"' : ''}>$errors</dd></div>',
     );
@@ -551,7 +516,7 @@ class TraceExplorer {
     for (var (String k, String label, int us) in parts) {
       if (us == 0 && k != 'app') continue;
       int pct = total == 0 ? 0 : (us * 100 / total).round().clamp(0, 100);
-      int sum = summed[k] ?? 0;
+      int sum = totals.summedUs[k] ?? 0;
       // spans that ran at the same time: their summed time too
       String parallel = sum > us
           ? '<span class="dim"> (${Html.esc(durationText(sum))} summed, in parallel)</span>'
@@ -571,6 +536,7 @@ class TraceExplorer {
     Map<TraceRow, String> groupIds,
     Map<TimelineItem, String> ids,
     TimelineItem? root,
+    TraceTotals totals,
   ) {
     List<String> flags = <String>[];
     for (TraceRow r in all) {
@@ -581,15 +547,7 @@ class TraceExplorer {
         '${_pick(groupIds[r], r.first.entry, '${Html.esc(_labelOf(r.first.entry).$1)} ×${r.items.length}')}</span>',
       );
     }
-    TimelineItem? slowest;
-    for (TraceRow r in all) {
-      for (TimelineItem i in r.items) {
-        if (i.isBar &&
-            (slowest == null || i.durationUs! > slowest.durationUs!)) {
-          slowest = i;
-        }
-      }
-    }
+    TimelineItem? slowest = totals.slowest;
     if (slowest != null) {
       int total = root?.durationUs ?? 0;
       flags.add(
