@@ -285,35 +285,42 @@ class TraceExplorer {
         ?e.key.first.entry.familyHash: e.value,
     };
     // over the cap, the errors and then the slow rows come before the
-    // others: they are what the reader looks for. The order stays.
-    Map<TraceRow, int> runs = Map<TraceRow, int>.identity();
+    // others: they are what the reader looks for. A group in those passes
+    // takes only its row and its failed or slow runs; its other runs get
+    // a place only after every such row has one. The order stays.
+    Map<TraceRow, Set<TimelineItem>> runs =
+        Map<TraceRow, Set<TimelineItem>>.identity();
     int n = root == null ? 0 : 1;
-    bool any(TraceRow r, bool Function(StoredEntry) test) =>
-        r.items.any((TimelineItem i) => test(i.entry));
-    for (List<TraceRow> part in <List<TraceRow>>[
-      <TraceRow>[
-        for (TraceRow r in rows)
-          if (any(r, isError)) r,
-      ],
-      <TraceRow>[
-        for (TraceRow r in rows)
-          if (any(r, isSlow)) r,
-      ],
-      rows,
-    ]) {
-      for (TraceRow r in part) {
-        if (n >= maxRows) break;
-        if (runs.containsKey(r)) continue;
+    void take(TraceRow r, bool Function(StoredEntry)? test) {
+      Set<TimelineItem>? kids = runs[r];
+      if (kids == null) {
+        if (n >= maxRows) return;
+        runs[r] = kids = Set<TimelineItem>.identity();
         n++;
-        int kids = r.isGroup ? r.items.length.clamp(0, maxRows - n) : 0;
-        runs[r] = kids;
-        n += kids;
+      }
+      if (!r.isGroup) return;
+      for (TimelineItem i in r.items) {
+        if (n >= maxRows) return;
+        if ((test == null || test(i.entry)) && kids.add(i)) n++;
       }
     }
+
+    for (TraceRow r in rows) {
+      if (r.items.any((TimelineItem i) => isError(i.entry))) take(r, isError);
+    }
+    for (TraceRow r in rows) {
+      if (r.items.any((TimelineItem i) => isSlow(i.entry))) take(r, isSlow);
+    }
+    for (TraceRow r in rows) {
+      if (!runs.containsKey(r)) take(r, (StoredEntry e) => false);
+    }
+    for (TraceRow r in rows) {
+      if (runs.containsKey(r)) take(r, null);
+    }
     if (root != null) _drawn.add(ids[root]!);
-    for (MapEntry<TraceRow, int> e in runs.entries) {
+    for (MapEntry<TraceRow, Set<TimelineItem>> e in runs.entries) {
       _drawn.add(e.key.isGroup ? groupIds[e.key]! : ids[e.key.first]!);
-      for (TimelineItem i in e.key.items.take(e.value)) {
+      for (TimelineItem i in e.value) {
         _drawn.add(ids[i]!);
       }
     }
@@ -341,7 +348,7 @@ class TraceExplorer {
       drawn++;
     }
     for (TraceRow r in rows) {
-      int? kids = runs[r];
+      Set<TimelineItem>? kids = runs[r];
       if (kids == null) continue;
       if (r.isGroup) {
         String gid = groupIds[r]!;
@@ -355,7 +362,8 @@ class TraceExplorer {
         wf.write(_groupPane(r, gid, layout, ids));
         drawn++;
         wf.write('<div class="kids">');
-        for (TimelineItem i in r.items.take(kids)) {
+        for (TimelineItem i in r.items) {
+          if (!kids.contains(i)) continue;
           String id = ids[i]!;
           wf.write(radio(id));
           wf.write(_row(i, id, layout, depth: 2));

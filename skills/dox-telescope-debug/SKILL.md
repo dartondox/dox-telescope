@@ -89,7 +89,7 @@ dox telescope:show <id> --only=errors    # or queries, http, redis, cache, logs,
 | `slowest` | The span with the longest time. |
 | `queries`, `errors` | The number of queries and of errors. |
 | `spans` | The spans in the order of their start time. `start_ms` starts at the root. |
-| `spans[].count` | The query ran this number of times. `duration_ms` is then the total of the runs. `id` is the first slow run, if there is one. |
+| `spans[].count` | The query ran this number of times. `duration_ms` is then the total of the runs. `id` is the first run with an error, else the first slow run, else the first run. |
 | `spans_left_out` | The number of spans that the output does not show. It always shows the errors and slow spans that it read. |
 | `entries_read`, `entries_total` | The batch is large. The totals cover only the entries that the command read: the first 1,000, and up to 100 exceptions, 100 other errors and 100 slow entries after them. |
 

@@ -155,6 +155,37 @@ void main() {
     expect(Counted.texts, 0);
   });
 
+  test('A6b: many long numbers or hidden keys keep the short fields', () {
+    Shaper s = Shaper(
+      hiddenFields: <String>{},
+      maxValueBytes: 16 * 1024,
+      maxEntryBytes: 64 * 1024,
+    );
+    Map<String, Object?> out = s.shape(<String, Object?>{
+      'sql': 'select * from t where id in (...)',
+      'time': 2500.0,
+      'slow': true,
+      'bindings': <int>[for (int i = 0; i < 4000; i++) 1734567890123456789 + i],
+    });
+    expect(out['slow'], isTrue);
+    expect(out.containsKey('preview'), isFalse);
+    expect(utf8.encode(s.json).length, lessThanOrEqualTo(64 * 1024));
+    Shaper h = Shaper(
+      hiddenFields: <String>{'password'},
+      maxValueBytes: 16 * 1024,
+      maxEntryBytes: 4096,
+    );
+    Map<String, Object?> o2 = h.shape(<String, Object?>{
+      'slow': true,
+      'items': <Object?>[
+        for (int i = 0; i < 400; i++)
+          <String, Object?>{'password': 'x', 'q': '"'},
+      ],
+    });
+    expect(o2['slow'], isTrue);
+    expect(utf8.encode(h.json).length, lessThanOrEqualTo(4096));
+  });
+
   test('A6: a truncated entry fits, and its size is the real size', () {
     Shaper shaper = Shaper(
       hiddenFields: <String>{},

@@ -168,7 +168,8 @@ class Shaper {
   Object? _value(Object? value, int depth) {
     rawBytes += 16;
     if (value == null || value is bool || value is num) {
-      _left -= 6;
+      // the second walk counts the real length: a long id is 20 bytes
+      _left -= _countEscapes ? '$value'.length + 1 : 6;
       if (value is double && !value.isFinite) return '$value';
       return value;
     }
@@ -270,6 +271,7 @@ class Shaper {
       String Function(String url)? mask = urlMask;
       if (hiddenFields.contains(lower)) {
         out[key] = hidden;
+        _left -= hidden.length + 3;
       } else if (mask != null && v is String && urlKeys.contains(lower)) {
         // a URL: the secrets of its query go, the rest stays as it is
         rawBytes += 2 * v.length;

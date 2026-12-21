@@ -424,6 +424,39 @@ void main() {
       expect(rowIds(html), contains('1:${batch[batch.length - 2].uuid}'));
     });
 
+    test('a big group with a late failed run does not hide the errors', () {
+      List<StoredEntry> batch = <StoredEntry>[
+        root(),
+        for (int i = 0; i < 600; i++)
+          entry(EntryType.query, <String, Object?>{
+            'sql': 'select 1',
+            'start_us': t0 + i,
+            'duration_us': 1,
+            if (i == 598) 'slow': true,
+            if (i == 599) 'error': 'x',
+          }, familyHash: 'h'),
+        entry(EntryType.log, <String, Object?>{
+          'level': 'error',
+          'message': 'late',
+          'start_us': t0 + 800,
+        }),
+        entry(EntryType.exception, <String, Object?>{
+          'class': 'Late',
+          'start_us': t0 + 900,
+        }),
+      ];
+      String html = TraceExplorer('/t').render(batch);
+      List<String> ids = rowIds(html);
+      expect(ids, hasLength(TraceExplorer.maxRows - 1));
+      expect(ids, contains('2:${batch[600].uuid}')); // the failed run
+      expect(ids, contains('2:${batch[599].uuid}')); // the slow run
+      expect(ids, contains('1:${batch[601].uuid}'));
+      expect(ids, contains('1:${batch.last.uuid}'));
+      // the runs stay in their order
+      int slow = ids.indexOf('2:${batch[599].uuid}');
+      expect(ids.indexOf('2:${batch[600].uuid}'), slow + 1);
+    });
+
     test('a label never ends in half of an emoji', () {
       for (int n = 110; n < 125; n++) {
         String detail = TraceExplorer.labelOf(
