@@ -9,6 +9,7 @@ import '../dashboard/timeline.dart';
 import '../dashboard/trace_totals.dart';
 import '../dashboard/trace_view.dart';
 import '../entry.dart';
+import '../search_query.dart';
 import '../store.dart';
 import '../telescope_config.dart';
 
@@ -95,7 +96,7 @@ abstract class _TelescopeDbCommand extends Command {
     DBDriver? given = driver;
     DBDriver db;
     try {
-      db = given ?? _config(url).createDriver();
+      db = given ?? _open(_config(url));
     } on ArgumentError catch (error) {
       _fail('${error.message}');
       return;
@@ -116,8 +117,7 @@ abstract class _TelescopeDbCommand extends Command {
     try {
       await work(TelescopeStore(null), rest);
     } on ArgumentError catch (error) {
-      print(error.message);
-      exitCode = 1;
+      _fail('${error.message}');
     } finally {
       sql.debug = debug;
       if (before != null) sql.dbDriver = before;
@@ -125,9 +125,22 @@ abstract class _TelescopeDbCommand extends Command {
     }
   }
 
+  /// stdout is for the result only, so a script can parse it
   void _fail(String message) {
-    print(message);
+    stderr.writeln(message);
     exitCode = 1;
+  }
+
+  static DBDriver _open(ConnectionConfig config) {
+    String file = config.database;
+    // SQLite would make an empty database
+    if (config.driver == Driver.sqlite &&
+        file != ':memory:' &&
+        !file.startsWith('file:') &&
+        !File(file).existsSync()) {
+      throw ArgumentError('There is no database file "$file".');
+    }
+    return config.createDriver();
   }
 
   static DBDriver? _defaultOf(SqlQueryBuilder sql) {
@@ -245,7 +258,15 @@ abstract class _TelescopeReadCommand extends _TelescopeDbCommand {
       );
       return;
     }
-    await super.run(args);
+    try {
+      await super.run(args);
+    } catch (error) {
+      // a database error: no connection, or no table
+      _fail(
+        'The Telescope entries could not be read: $error\n'
+        'Make sure that the database runs and that `dox migrate` made the tables.',
+      );
+    }
   }
 
   /// what a list and a trace show of [e]
@@ -294,17 +315,24 @@ class TelescopeListCommand extends _TelescopeReadCommand {
       });
       return;
     }
-    EntryType? type = EntryType.fromSlug(args.first);
+    List<String> names = <String>[
+      for (String a in args)
+        if (!a.startsWith('--')) a,
+    ];
+    EntryType? type = names.length == 1
+        ? EntryType.fromSlug(names.single)
+        : null;
     if (type == null) {
       throw ArgumentError(
-        'Unknown type "${args.first}". Usage: dox $usage\n'
+        '${names.isEmpty ? 'Give a type' : 'Unknown type "${names.join(' ')}"'}. Usage: dox $usage\n'
         'Types: ${EntryType.values.map((EntryType t) => t.slug).join(', ')}',
       );
     }
     String search = '';
     int limit = 20;
     int page = 1;
-    for (String arg in args.skip(1)) {
+    for (String arg in args) {
+      if (!arg.startsWith('--')) continue;
       if (arg.startsWith('--search=')) {
         search = arg.substring(9);
       } else if (arg.startsWith('--limit=')) {
@@ -315,14 +343,22 @@ class TelescopeListCommand extends _TelescopeReadCommand {
         throw ArgumentError('Unknown option "$arg". Usage: dox $usage');
       }
     }
+    SearchQuery query = SearchQuery.parse(search);
+    if (query.cut) {
+      // the terms that are left would find entries that do not match
+      throw ArgumentError(
+        'The search is too long. Use at most ${SearchQuery.maxTerms} terms '
+        'and ${SearchQuery.maxLength} characters.',
+      );
+    }
     List<StoredEntry> entries = await store.list(
       type,
-      search: search,
+      query: query,
       page: page,
       perPage: limit,
     );
     _TelescopeReadCommand._print(<String, Object?>{
-      'total': await store.count(type, search: search),
+      'total': await store.count(type, query: query),
       'page': page,
       'entries': <Map<String, Object?>>[
         for (StoredEntry e in entries)
@@ -380,7 +416,8 @@ class TelescopeShowCommand extends _TelescopeReadCommand {
           'occurrences': (await store.familyCounts(<String>[hash]))[hash],
         'content': entry.content,
       },
-      'trace': _trace(batch, batchTotal),
+      // an entry alone has no trace, as on the dashboard
+      if (batch.length > 1) 'trace': _trace(batch, batchTotal),
     });
   }
 
@@ -406,11 +443,14 @@ class TelescopeShowCommand extends _TelescopeReadCommand {
     StoredEntry? slowest = totals.slowest?.entry;
     return <String, Object?>{
       if (root != null) 'root': _TelescopeReadCommand._brief(root.entry),
-      'total_ms': ms(totals.totalUs),
-      'time_ms': <String, num>{
-        for (MapEntry<String, int> e in totals.busyUs.entries)
-          e.key: ms(e.value),
-        'app': ms(totals.appUs),
+      // with no span that has a duration there is no time to show
+      if (root != null || slowest != null) ...<String, Object?>{
+        'total_ms': ms(totals.totalUs),
+        'time_ms': <String, num>{
+          for (MapEntry<String, int> e in totals.busyUs.entries)
+            e.key: ms(e.value),
+          'app': ms(totals.appUs),
+        },
       },
       'queries': totals.queries,
       'errors': totals.errors,
@@ -427,18 +467,26 @@ class TelescopeShowCommand extends _TelescopeReadCommand {
   }
 
   /// one row of the trace; the runs of the same query are one row with a
-  /// `count` and the summed time
+  /// `count` and the summed time. Its `id` is the first run with an
+  /// error, else the first slow run, else the first run.
   static Map<String, Object?> _span(TraceRow row, TimelineLayout layout) {
-    bool any(bool Function(StoredEntry) test) =>
-        row.items.any((TimelineItem i) => test(i.entry));
+    StoredEntry shown = row.first.entry;
+    for (bool Function(StoredEntry) test in <bool Function(StoredEntry)>[
+      TraceExplorer.isSlow,
+      TraceExplorer.isError,
+    ]) {
+      for (TimelineItem i in row.items) {
+        if (!test(i.entry)) continue;
+        shown = i.entry;
+        break;
+      }
+    }
     return <String, Object?>{
-      ..._TelescopeReadCommand._brief(row.first.entry),
+      ..._TelescopeReadCommand._brief(shown),
       'start_ms': _TelescopeReadCommand._ms(layout.spot(row.first).offsetUs),
       if (row.isGroup) ...<String, Object?>{
         'count': row.items.length,
         'duration_ms': _TelescopeReadCommand._ms(row.totalUs),
-        if (any(TraceExplorer.isError)) 'error': true,
-        if (any(TraceExplorer.isSlow)) 'slow': true,
       },
     };
   }

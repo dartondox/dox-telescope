@@ -85,7 +85,7 @@ A query that ran more than one time is one row with the count, for example `SELE
 
 Click a row to see its details in the panel next to the trace. The page stays where it is, and the history of the browser does not change: the **Back** button of the browser goes back to the list. The arrow keys and the space bar also select a row. Click **×** to close the panel. Click **Open full entry** to go to the page of the entry. Use **Link to this span** to get a link that opens the page with this span. On a small screen, the panel opens at the bottom of the screen.
 
-The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The page loads a maximum of 1,000 entries of a batch, and always the request, job or task. When a batch has more entries, the trace tells you, and its totals are for the shown entries. The page of each other entry of the batch has a link to the trace.
+The chips above the trace show only some spans: queries, HTTP calls, Redis, cache, logs, errors or slow spans. The trace shows a maximum of 500 rows. The page loads a maximum of 1,000 entries of a batch, and always the request, job or task. It also loads up to 100 more exceptions, failed entries and slow entries. When a batch has more entries, the trace tells you, and its totals are for the shown entries. The page of each other entry of the batch has a link to the trace.
 
 Each entry stores its start and its duration in microseconds, in the columns `start_us` and `duration_us`. Telescope reads the clock one time for each entry. An entry with no start shows as a diamond at its record time.
 
@@ -288,13 +288,23 @@ dox telescope:show <id>
 | `time_ms` | The time in queries (`query`), HTTP calls (`http`), Redis (`redis`) and the app (`app`). |
 | `queries`, `errors` | The number of queries and of errors. |
 | `slowest` | The slowest span. |
-| `spans` | The spans in the order of their start time. A query that ran more than one time is one span with a `count` and the total time of its runs. |
+| `spans` | The spans in the order of their start time. A query that ran more than one time is one span with a `count` and the total time of its runs. Its `id` is the first slow run, if there is one. |
 
 Each span has an `id`. Give it to `telescope:show` to see that entry in full. The trace shows the first 200 spans. It always shows the errors and the slow spans. `spans_left_out` is the number of the other spans.
+
+The command reads the first 1,000 entries of a request, job or task, and up to 100 more exceptions, failed entries and slow entries. When there are more, `entries_read` and `entries_total` show the two numbers. An entry that is alone has no `trace`.
+
+When a command fails, the message goes to stderr and the exit code is 1.
 
 Telescope writes new entries after `flushInterval` (1 second). Wait for that time before you read a new request.
 
 The commands only read. They use the same database as the commands in [Cleanup](#cleanup). They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+
+The package has a skill for coding agents, `dox-telescope-debug`. It shows the agent how to use the commands. Install it in your app:
+
+```bash
+dart run skills@ get
+```
 
 WARNING: Telescope does not hide the values of SQL queries, the text of log lines and the messages of exceptions. An agent can send this data to its AI provider. Do not use the commands on a database with the data of real users.
 

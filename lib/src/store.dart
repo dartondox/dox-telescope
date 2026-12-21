@@ -602,10 +602,14 @@ class TelescopeStore {
   /// the most entries of a batch that a page loads
   static const int batchCap = 1000;
 
+  /// the most problems of a big batch that are read past [batchCap]
+  static const int problemCap = 100;
+
   /// The entries of the batch of [entry] for its page: the first
   /// [cap] by sequence, plus the roots (request, job, task) and [entry]
   /// itself, which a big batch could push past the cap (the root is
-  /// written last). And the number of entries of the whole batch.
+  /// written last), and the first [problemCap] exceptions, failed and
+  /// slow entries. And the number of entries of the whole batch.
   Future<(List<StoredEntry>, int)> batchOf(
     StoredEntry entry, {
     int cap = batchCap,
@@ -630,12 +634,31 @@ class TelescopeStore {
         .orderBy('duration_us', 'desc')
         .limit(5)
         .get();
+    // the cap was reached: the problems after it are what the reader
+    // looks for
+    List<Map<String, dynamic>> problems = first.length < cap
+        ? const <Map<String, dynamic>>[]
+        : await table(TelescopeTables.entries)
+              .where('batch_id', id)
+              .whereRaw(
+                '(type = @problem OR uuid IN (SELECT entry_uuid FROM '
+                "${TelescopeTables.tags} WHERE tag IN ('slow', 'failed')))",
+                <String, dynamic>{'problem': EntryType.exception.slug},
+              )
+              .where('sequence', '>', first.last['sequence'])
+              .orderBy('sequence')
+              .limit(problemCap)
+              .get();
     Map<String, dynamic>? row = await table(TelescopeTables.entries)
         .where('batch_id', id)
         .selectRaw('COUNT(*) AS total')
         .first();
     Map<String, StoredEntry> all = <String, StoredEntry>{
-      for (Map<String, dynamic> r in <Map<String, dynamic>>[...first, ...roots])
+      for (Map<String, dynamic> r in <Map<String, dynamic>>[
+        ...first,
+        ...roots,
+        ...problems,
+      ])
         '${r['uuid']}': StoredEntry(r),
     };
     all.putIfAbsent(entry.uuid, () => entry);

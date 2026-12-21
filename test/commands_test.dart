@@ -261,14 +261,117 @@ void main() {
       expect(trace['spans_left_out'], 5);
     });
 
+    test('a group shows the id of its slow run', () async {
+      Map<String, Object?> sql(bool slow) => <String, Object?>{
+        'sql': 'select * from posts',
+        'slow': slow,
+      };
+      IncomingEntry slow = make(
+        EntryType.query,
+        sql(true),
+        20,
+        ms: 300,
+        hash: 'q1',
+      );
+      await store.insert(<IncomingEntry>[
+        make(EntryType.query, sql(false), 10, ms: 5, hash: 'q1'),
+        slow,
+      ]);
+      Map<String, dynamic> trace =
+          (await json(TelescopeShowCommand(driver: db), <String>[
+                slow.uuid,
+              ]))['trace']
+              as Map<String, dynamic>;
+      Map<String, dynamic> span =
+          (trace['spans'] as List<dynamic>).single as Map<String, dynamic>;
+      expect(span['id'], slow.uuid);
+      expect(span['slow'], true);
+      expect(span['duration_ms'], 305);
+      expect(span['start_ms'], 0);
+    });
+
+    test('a problem past the cap of a big batch shows', () async {
+      IncomingEntry request = make(
+        EntryType.request,
+        <String, Object?>{'method': 'GET', 'uri': '/a', 'status': 500},
+        0,
+        ms: 5000,
+      );
+      IncomingEntry error = make(EntryType.exception, <String, Object?>{
+        'class': 'E',
+      }, 4000);
+      IncomingEntry slow = make(
+        EntryType.query,
+        <String, Object?>{'sql': 'select 1', 'slow': true},
+        4100,
+        ms: 200,
+        tags: <String>['slow'],
+      );
+      await store.insert(<IncomingEntry>[
+        for (int i = 0; i < TelescopeStore.batchCap + 50; i++)
+          make(EntryType.log, <String, Object?>{'message': '$i'}, i),
+        error,
+        slow,
+        request,
+      ]);
+      Map<String, dynamic> trace =
+          (await json(TelescopeShowCommand(driver: db), <String>[
+                request.uuid,
+              ]))['trace']
+              as Map<String, dynamic>;
+      List<Object?> ids = <Object?>[
+        for (dynamic s in trace['spans'] as List<dynamic>)
+          (s as Map<String, dynamic>)['id'],
+      ];
+      expect(ids, containsAll(<String>[error.uuid, slow.uuid]));
+      expect(trace['entries_read'], TelescopeStore.batchCap + 3);
+      expect(trace['entries_total'], TelescopeStore.batchCap + 53);
+    });
+
+    test('an entry alone has no trace', () async {
+      IncomingEntry log = make(EntryType.log, <String, Object?>{}, 0);
+      await store.insert(<IncomingEntry>[log]);
+      Map<String, dynamic> out = await json(
+        TelescopeShowCommand(driver: db),
+        <String>[log.uuid],
+      );
+      expect(out.keys, <String>['entry']);
+    });
+
+    test('an option can come before the type', () async {
+      Map<String, dynamic> out = await json(
+        TelescopeListCommand(driver: db),
+        <String>['--limit=5', 'logs'],
+      );
+      expect(out['total'], 0);
+    });
+
+    test('a failure prints nothing to stdout', () async {
+      await TelescopeTables.down(Schema(db));
+      expect(
+        await output(TelescopeListCommand(driver: db), <String>['logs']),
+        isEmpty,
+      );
+      expect(exitCode, 1);
+      String missing = '${folder.path}/none.sqlite';
+      exitCode = 0;
+      await output(TelescopeListCommand(), <String>['--url=sqlite://$missing']);
+      expect(exitCode, 1);
+      expect(File(missing).existsSync(), isFalse);
+    });
+
     test('a wrong argument fails', () async {
       for (List<String> args in <List<String>>[
         <String>['nope'],
         <String>['logs', '--limit=0'],
         <String>['logs', '--nope'],
+        <String>['--limit=5'],
+        <String>['logs', 'queries'],
+        <String>['logs', '--search="${'a' * 220}"'],
+        <String>['logs', '--search=${'info ' * 8}absent'],
       ]) {
         exitCode = 0;
-        await output(TelescopeListCommand(driver: db), args);
+        expect(await output(TelescopeListCommand(driver: db), args), isEmpty);
         expect(exitCode, 1, reason: '$args');
       }
       for (List<String> args in <List<String>>[

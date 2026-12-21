@@ -36,7 +36,7 @@ class SearchTerm {
 /// - A `-` before a term negates it. A `*` at the end of a field value
 ///   matches the start of the field.
 class SearchQuery {
-  SearchQuery(this.terms);
+  SearchQuery(this.terms, {this.cut = false});
 
   /// the longest text of a query, as the search box shows it; a term
   /// that does not fit is dropped
@@ -54,6 +54,10 @@ class SearchQuery {
 
   final List<SearchTerm> terms;
 
+  /// true when [parse] dropped a part of the input: it was too long, or
+  /// it had more than [maxTerms] terms
+  final bool cut;
+
   bool get isEmpty => terms.isEmpty;
 
   /// the terms of [input]
@@ -62,7 +66,8 @@ class SearchQuery {
     // no text a database refuses: NUL, a lone surrogate, a control
     // character (they become a space or U+FFFD)
     String text = input ?? '';
-    if (text.length > maxRawLength) {
+    bool cut = text.length > maxRawLength;
+    if (cut) {
       // a term the cut runs through is dropped, not searched shorter
       bool inTerm = !_isSeparator(text.codeUnitAt(maxRawLength));
       text = text.substring(0, maxRawLength);
@@ -108,6 +113,9 @@ class SearchQuery {
       SearchTerm? t = _term(token.toString(), quoteAt, endsQuoted);
       if (t != null) terms.add(t);
     }
+    for (; i < text.length && !cut; i++) {
+      cut = !_isSeparator(text.codeUnitAt(i));
+    }
     // the text of the query (quotes and escapes added) must fit the cap
     // too, so the next page parses to the same terms: a term that does
     // not fit is dropped whole, the others stay
@@ -119,7 +127,7 @@ class SearchQuery {
       kept.add(t);
       length += add;
     }
-    return SearchQuery(kept);
+    return SearchQuery(kept, cut: cut || kept.length < terms.length);
   }
 
   static bool _isSeparator(int c) =>

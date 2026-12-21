@@ -1,4 +1,4 @@
-import 'dart:io' show exitCode;
+import 'dart:io' show IOOverrides, Stdout, exitCode;
 import 'dart:async';
 import 'dart:convert';
 
@@ -256,16 +256,20 @@ void main() {
 
   test('A9: a bad url or DB_CONNECTION is an error, not SQLite', () async {
     List<String> lines = <String>[];
-    await runZoned(
-      () => TelescopeClearCommand().run(<String>['--url=nope://x']),
-      zoneSpecification: ZoneSpecification(
-        print: (Zone self, ZoneDelegate parent, Zone zone, String line) =>
-            lines.add(line),
+    FakeStderr errors = FakeStderr();
+    await IOOverrides.runZoned(
+      () => runZoned(
+        () => TelescopeClearCommand().run(<String>['--url=nope://x']),
+        zoneSpecification: ZoneSpecification(
+          print: (Zone self, ZoneDelegate parent, Zone zone, String line) =>
+              lines.add(line),
+        ),
       ),
+      stderr: () => errors,
     );
     expect(exitCode, isNot(0));
-    expect(lines.join(), contains('not valid'));
-    expect(lines.join(), isNot(contains('Removed')));
+    expect(errors.lines.join(), contains('not valid'));
+    expect(lines, isEmpty);
     exitCode = 0;
   });
 
@@ -366,4 +370,15 @@ class _Ch implements NotificationChannel {
 
   @override
   Future<void> send(Object notifiable, Notification notification) async {}
+}
+
+/// keeps what a command writes to stderr
+class FakeStderr implements Stdout {
+  final List<String> lines = <String>[];
+
+  @override
+  void writeln([Object? object = '']) => lines.add('$object');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
