@@ -146,6 +146,10 @@ Telescope replaces these values with `********` before it writes them:
 
 Telescope changes only the parts of a URL that can hold a secret: the user and password, the fragment (`#...`) and the values of the hidden fields in the query. The rest of the text stays as it was. A text with no `?`, `#` or `@` (for example `Conference Room A`) does not change. A text that is not a URL but has one of these characters is stored up to that character, then `********`.
 
+In a field with a different name, for example `webhook_url`, a URL is stored in full. Add that name to `hiddenFields`.
+
+The recorded address of a request can still show the secrets of a URL that is a query value, for example `?url=https%3A%2F%2F...`. To hide the full value, add the name of the field to `hiddenFields`. Do not add `uri`: this also hides the address of all recorded requests, and `dox replay` can not send them. `url` also hides the address of outgoing HTTP requests.
+
 The names have no case. Give your own lists to change them.
 
 A text value that is longer than `maxContentBytes` (default 16 KB of UTF-8) is cut. One entry is at most `maxEntryBytes` (default 64 KB of UTF-8 JSON): when a body has too many fields, Telescope keeps the first fields and writes how many it left out. Each isolate keeps at most `maxBufferBytes` (default 16 MB) of entries in memory. When the buffer is full, Telescope drops new entries until the next write, and writes one line about it to stderr.
@@ -348,14 +352,14 @@ The command does not follow a redirect. `replay` then has the `location` of the 
 Telescope does not store the [hidden values](#data-that-is-hidden), for example a password or the `authorization` header. When the request has hidden values, the command prints their names and stops. It sends nothing. Then do one of these:
 
 - Give each value. `--header` gives a header. `--set` gives a hidden field of the query or the body.
-- Use `--without-hidden`. The command then sends the request without the hidden headers and fields.
+- Use `--without-hidden`. The command then sends the request without the hidden headers and fields that you did not give.
 
 ```bash
 dox replay <id> --header="authorization: Bearer <token>" --set="user.password=<password>"
 dox replay <id> --without-hidden
 ```
 
-The name of a field in `--set` is its path, with dots: `user.password` for the query key `user[password]` or for the JSON field `password` in `user`. An item of a list has its index in the path: `items.0.token`. When the query and the body have the same hidden field, `query.token` is the one of the query. `--set` gives only hidden values. The command stops when the request has no hidden value with that path. When the hidden JSON value was not a text, give a JSON value: `--set="pin=1234"` then sends a number.
+The name of a field in `--set` is its path, with dots: `user.password` for the query key `user[password]` or for the JSON field `password` in `user`. An item of a list has its index in the path: `items.0.token`. The query and the body can have the same hidden field. Then `token` is the field of the body, and `query.token` is the field of the query. `--set` gives only hidden values. The command stops when the request has no hidden value with that path. When only a part of a URL in a field is hidden, give the full URL of that field: `--set="callback_url=https://x.com/cb?token=<token>"`. When the hidden JSON value was not a text, give a JSON value: `--set="token=1234"` then sends a number.
 
 `--header` can also replace a header that is not hidden, or add a header.
 
@@ -370,7 +374,11 @@ The record is not always the full request. The command refuses these requests, b
 - a request with a value that Telescope cut because it was too long, and an entry that was too large to record in full
 - a form that has the same field more than one time without brackets, for example `tags=a&tags=b`
 - a request that an older version of `dox_telescope` recorded. Send it one time to record it again.
-- a request with a URL field (for example `url` or `link`) that has a user name, a password or a `#` part. Telescope does not store these parts.
+- a request with a user name, a password or a `#` part in a URL, when Telescope removed that part. This applies to a body field (for example `url`) and to a header (for example `Referer`). If the same URL also has a hidden query field, the command asks for the full URL.
+
+For a URL in the query, the command can ask for the full value or send the recorded value.
+
+The command also refuses some rare requests, for example a text with a NUL character. The message gives the reason.
 
 ### Options
 
@@ -383,7 +391,9 @@ The record is not always the full request. The command refuses these requests, b
 | `--timeout=30` | The time to wait for the full answer, in seconds. The default is 30. |
 | `--url=<database url>` | Reads the entry from another database. The default is the database of the commands in [Cleanup](#cleanup). |
 
-When the command fails, the message goes to stderr and the exit code is 1. The command runs only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+After a timeout, the app can still complete the request. Before you replay a `POST`, `PUT`, `PATCH` or `DELETE` again, look at the data.
+
+When the command fails, the message goes to stderr and the exit code is 1. An answer with an error status, for example 500, is not a failure of the command: the exit code is 0. In a script, read `replay.status`. The command runs only when `APP_ENV` is `development`, `local`, `test` or `testing`.
 
 ## Pause and monitor from the command line
 

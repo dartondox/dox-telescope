@@ -136,6 +136,10 @@ WARNING: A replay is a real request. A `POST`, `PUT`, `PATCH` or `DELETE` change
 | `--timeout=30` | The time to wait for the answer, in seconds. |
 | `--url=<database url>` | Reads the entry from another database. |
 
+After a timeout, the app can still complete the request. Before you replay a `POST`, `PUT`, `PATCH` or `DELETE` again, look at the data.
+
+When the command fails, the exit code is 1. An answer with an error status, for example 500, is not a failure of the command: the exit code is 0. In a script, read `replay.status`.
+
 ### Hidden values
 
 Telescope does not store secrets, for example a password, a token or the `authorization` header. When the request has hidden values, the command prints the options that give them, and stops. It sends nothing:
@@ -150,7 +154,7 @@ or send the request without them: --without-hidden
 - Do not search for the secrets in `.env`, in the code, in the database or in the records. Ask the user for the values, or ask if `--without-hidden` is sufficient.
 - A value on the command line can stay in the history of the shell. Tell the user before you put a secret in a command.
 - With `--without-hidden`, the request can have no login data. A `401` or a `422` can then be the result of the values that are not there, not of the bug.
-- `--set` gives only hidden values. It can not change another field. When the query and the body have the same hidden field, `query.token` is the one of the query. When the hidden JSON value was not a text, give a JSON value: `--set="pin=1234"` then sends a number.
+- `--set` gives only hidden values. It can not change another field. The query and the body can have the same hidden field. Then `token` is the field of the body, and `query.token` is the field of the query. When only a part of a URL in a field is hidden, give the full URL of that field: `--set="callback_url=https://x.com/cb?token=<token>"`. When the hidden JSON value was not a text, give a JSON value: `--set="token=1234"` then sends a number.
 
 ### Requests that the command refuses
 
@@ -161,7 +165,11 @@ The command sends nothing and gives an error for these requests. Then make the r
 - a request with a value that was cut because it was too long, or an entry that was too large to record in full
 - a form that has the same field more than one time without brackets, for example `tags=a&tags=b`
 - a request that an older version of `dox_telescope` recorded. Send it one time to record it again.
-- a request with a URL field (for example `url` or `link`) that has a user name, a password or a `#` part. Telescope does not store these parts.
+- a request with a user name, a password or a `#` part in a URL, when Telescope removed that part. This applies to a body field (for example `url`) and to a header (for example `Referer`). If the same URL also has a hidden query field, the command asks for the full URL.
+
+For a URL in the query, the command can ask for the full value or send the recorded value.
+
+The command also refuses some rare requests, for example a text with a NUL character. The message gives the reason.
 
 ## Control the recording
 
