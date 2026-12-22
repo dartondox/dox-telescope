@@ -150,7 +150,7 @@ or send the request without them: --without-hidden
 - Do not search for the secrets in `.env`, in the code, in the database or in the records. Ask the user for the values, or ask if `--without-hidden` is sufficient.
 - A value on the command line can stay in the history of the shell. Tell the user before you put a secret in a command.
 - With `--without-hidden`, the request can have no login data. A `401` or a `422` can then be the result of the values that are not there, not of the bug.
-- `--set` gives only hidden values. It can not change another field. When the hidden JSON value was not a text, give a JSON value: `--set="pin=1234"` then sends a number.
+- `--set` gives only hidden values. It can not change another field. When the query and the body have the same hidden field, `query.token` is the one of the query. When the hidden JSON value was not a text, give a JSON value: `--set="pin=1234"` then sends a number.
 
 ### Requests that the command refuses
 

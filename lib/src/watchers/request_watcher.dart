@@ -96,7 +96,8 @@ class RequestWatcher extends Watcher {
         'ip': req.ip(),
         'user': userId == null ? null : '$userId',
         'headers': hideHeaders(_headers(req)),
-        'replay': ReplayNote.of(req),
+        // small, and before the answer: a large answer cuts what is after it
+        ReplayNote.key: ReplayNote.of(req),
         'payload': payload,
         'session': session,
         'response_headers': hideHeaders(<String, Object?>{

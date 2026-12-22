@@ -8,6 +8,7 @@ import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_telescope/commands.dart';
 import 'package:dox_telescope/dox_telescope.dart';
 import 'package:dox_telescope/src/replay.dart';
+import 'package:dox_telescope/src/search_query.dart';
 import 'package:dox_telescope/src/store.dart';
 import 'package:test/test.dart';
 
@@ -25,6 +26,7 @@ class _Router extends Router {
     Route.post('things/{id}', see);
     Route.post('go', go);
     Route.get('slow', slow);
+    Route.get('big', big);
   }
 
   Map<String, Object?> see(DoxRequest req, String id) {
@@ -42,6 +44,8 @@ class _Router extends Router {
 
   DoxResponse go(DoxRequest req) =>
       DoxResponse('').statusCode(302).header('location', '/things/1');
+
+  List<int> big(DoxRequest req) => List<int>.filled(60000, 7);
 
   Future<String> slow(DoxRequest req) async {
     await Future<void>.delayed(const Duration(milliseconds: 1500));
@@ -63,6 +67,7 @@ void main() {
     client = await DoxTestClient.start(
       AppConfig(
         appKey: 'k' * 32,
+        http2: true,
         routers: <Router>[_Router()],
         providers: <DoxProvider>[TelescopeProvider(testConfig(c))],
       ),
@@ -239,13 +244,13 @@ void main() {
         headers: json,
         body: jsonEncode(<String, String>{'a': 'x' * 20000}),
       ),
-      '"a.': await record(
+      'too large to record in full': await record(
         'POST',
         '/things/1',
         headers: json,
         body: jsonEncode(<String, Object>{'a': List<int>.filled(60000, 7)}),
       ),
-      'too l': await record(
+      'is too large to record': await record(
         'POST',
         '/things/1',
         headers: json,
@@ -301,6 +306,10 @@ void main() {
     expect(out['replay']['status'], 302);
     expect(out['replay']['location'], '/things/1');
 
+    // an answer that is too large to record is no reason to refuse
+    StoredEntry big = await record('GET', '/big');
+    expect((await replay(<String>[big.uuid]))!['same_status'], isTrue);
+
     StoredEntry slow = await record('GET', '/slow');
     expect(await replay(<String>[slow.uuid, '--timeout=1']), isNull);
   });
@@ -320,6 +329,7 @@ void main() {
       (<String>[get.uuid, '--header=x'], '--header='),
       (<String>[get.uuid, '--header=bad name: x'], 'can not be sent'),
       (<String>[get.uuid, '--nope'], 'Unknown option'),
+      (<String>[get.uuid, '-Hx: S3'], 'Unknown option "-Hx"'),
       (<String>[get.uuid, '--base=ftp://localhost'], '--base is'),
       (<String>[get.uuid, '--base=http://u:p@localhost'], '--base is'),
       // no server there
@@ -369,9 +379,9 @@ void main() {
     }
     // each one is hidden, with its own value
     StoredEntry e = await post('/things/1?token=q', '{"token":"b","n":1}');
-    await replay(<String>[e.uuid, '--set=token=same']);
-    expect(_Router.last['query'], <String, String>{'token': 'same'});
-    expect(_Router.last['body'], <String, Object?>{'token': 'same', 'n': 1});
+    await replay(<String>[e.uuid, '--set=token=b', '--set=query.token=q']);
+    expect(_Router.last['query'], <String, String>{'token': 'q'});
+    expect(_Router.last['body'], <String, Object?>{'token': 'b', 'n': 1});
   });
 
   test('a URL that is hidden in part is a hidden value', () async {
@@ -399,6 +409,8 @@ void main() {
       ('[]', false, 'not an object'),
       ('42', false, 'not an object'),
       (r'{"a":"x\u0000y"}', false, 'can not be stored'),
+      (r'{"x\u0000y":1}', false, 'can not be stored'),
+      ('{"n":1e400}', false, 'too large for JSON'),
     ]) {
       StoredEntry e = await post('/things/1', body, form: form);
       _Router.last = <String, Object?>{};
@@ -407,6 +419,96 @@ void main() {
       expect(errors.lines.single, contains(error), reason: body);
       expect(_Router.last, isEmpty, reason: body);
     }
+  });
+
+  test('a URL whose record is not the real one is refused', () async {
+    for (String target in <String>[
+      '/things/1?https://u:p@x.com/a',
+      '/things/1?a=1&https://u:p@x.com/a?b=1',
+      // the mask took a part of the next field too
+      '/things/1?next=https://c:80&email=a@b.com',
+    ]) {
+      StoredEntry e = await record('GET', target);
+      _Router.last = <String, Object?>{};
+      exitCode = 0;
+      expect(
+        await replay(<String>[e.uuid, '--without-hidden']),
+        isNull,
+        reason: target,
+      );
+      expect(errors.lines.single, contains('a part of its URL'));
+      expect(_Router.last, isEmpty, reason: target);
+    }
+  });
+
+  test('a secret with a separator is hidden, and given as a whole', () async {
+    for (String part in <String>['url=https://u:p;ss@x.com/a', 'token=p;ss']) {
+      StoredEntry e = await record('GET', '/things/1?$part&x=1');
+      expect(e.content['uri'], isNot(contains('ss')), reason: part);
+      Object? first = _Router.last['query'];
+      await replay(<String>[e.uuid, '--set=$part']);
+      expect(_Router.last['query'], first, reason: part);
+    }
+    StoredEntry e = await record('GET', '/things/1?url=https://u:p&ss@x.com/a');
+    expect(e.content['uri'], isNot(contains('ss')));
+  });
+
+  test('an HTTP/2 body with no length is refused, no body is not', () async {
+    Future<StoredEntry> curl(List<String> args, {String? body}) async {
+      Process p = await Process.start('curl', <String>[
+        '-s',
+        '--http2-prior-knowledge',
+        ...args,
+        '${client.baseUri}/things/1',
+      ]);
+      if (body != null) p.stdin.write(body);
+      await p.stdin.close();
+      await p.stdout.drain<void>();
+      expect(await p.exitCode, 0);
+      return (await stored(c, EntryType.request)).last;
+    }
+
+    for (List<String> type in <List<String>>[
+      <String>['-H', 'content-type: text/plain'],
+      <String>[],
+    ]) {
+      StoredEntry e = await curl(<String>[
+        ...<String>['-X', 'POST', '-T', '-'],
+        ...type,
+      ], body: 'hello');
+      exitCode = 0;
+      expect(await replay(<String>[e.uuid]), isNull, reason: '$type');
+      expect(errors.lines.single, contains('not JSON or a form'));
+    }
+    exitCode = 0;
+    StoredEntry get = await curl(<String>[]);
+    expect((await replay(<String>[get.uuid]))!['same_status'], isTrue);
+  });
+
+  test('the search does not find the note, and the note is small', () async {
+    await post('/things/1?page=1', '{"n":1}');
+    TelescopeStore store = TelescopeStore(c);
+    for (var (String word, int count) in <(String, int)>[
+      ('query_only', 0),
+      ('page', 1), // it is in the uri
+    ]) {
+      List<StoredEntry> found = await store.list(
+        EntryType.request,
+        query: SearchQuery.parse(word),
+      );
+      expect(found, hasLength(count), reason: word);
+    }
+    StoredEntry e = await post(
+      '/things/1',
+      jsonEncode(<String, Object>{
+        'rows': <Object>[
+          for (int i = 0; i < 1000; i++) <String, Object?>{'token': null},
+        ],
+      }),
+    );
+    expect('${e.content['_replay']}'.length, lessThan(100));
+    expect(await replay(<String>[e.uuid, '--without-hidden']), isNull);
+    expect(errors.lines.single, contains('too many fields'));
   });
 
   test('--set keeps the type of a JSON value', () async {
@@ -429,23 +531,22 @@ void main() {
         'method': 'GET',
         'uri': uri,
         'headers': <String, String>{},
-        'replay': <String, String>{'body': 'none'},
+        '_replay': '{"body":"none"}',
       },
       values: values,
       withoutHidden: true,
     ).target;
     String h = Telescope.hidden;
     expect(
-      target('/a?token=$h;b=2&c=3', <String, String>{'token': 'x'}),
-      '/a?token=x;b=2&c=3',
+      target('/a?a=1;token=$h&c=3', <String, String>{'a': '1;token=x'}),
+      '/a?a=1%3Btoken%3Dx&c=3',
     );
-    expect(target('/a?a=1;token=$h&c=3', <String, String>{}), '/a?a=1&c=3');
     expect(target('/a?token=$h&c=3', <String, String>{}), '/a?c=3');
     expect(target('/a?token=$h', <String, String>{}), '/a');
     expect(
       target('/a?password[]=$h&password[]=$h', <String, String>{
         'password': '1',
-        'password.1': '2',
+        'query.password': '2',
       }),
       '/a?password[]=1&password[]=2',
     );
@@ -507,7 +608,7 @@ void main() {
       'method': 'GET',
       'uri': uri,
       'headers': <String, String>{},
-      'replay': <String, String>{'body': 'none'},
+      '_replay': '{"body":"none"}',
     };
     expect(
       RequestReplay.of(content('http://prod.example.com/a?b=1')).target,

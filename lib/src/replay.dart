@@ -14,35 +14,53 @@ import 'telescope.dart';
 class ReplayNote {
   ReplayNote._();
 
-  /// The note of [req], for its entry:
+  /// the field of the entry
+  static const String key = Shaper.noSearchKey;
+
+  /// The note of [req], for its entry, as JSON text: the names in it are
+  /// no input, so `hiddenFields` must not match them.
   /// - `body`: `json`, `form` or `none`
   /// - `query_only`: the query fields that are not in the body
   /// - `json`: the paths of the hidden body fields that are not text
   /// - `refuse`: why the request can not be made again
-  static Map<String, Object?> of(DoxRequest req) {
+  static String of(DoxRequest req) {
     ReplayNote note = ReplayNote._();
     try {
       String kind = note._bodyKind(req);
+      if (note._refuse == null) note._lookAtUri(req.uri);
       Map<String, dynamic> body = req.body;
-      if (kind != 'none') note._look(body, '');
-      List<String> queryOnly = <String>[
-        for (String key in req.query.keys)
-          if (!body.containsKey(key)) key,
-      ];
-      return <String, Object?>{
-        'body': kind,
-        if (queryOnly.isNotEmpty) 'query_only': queryOnly,
-        if (note._json.isNotEmpty) 'json': note._json,
-        if (note._refuse != null) 'refuse': note._refuse,
-      };
+      if (note._refuse == null && kind != 'none') note._look(body, '');
+      if (note._refuse == null) {
+        List<String> queryOnly = <String>[
+          for (String key in req.query.keys)
+            if (!body.containsKey(key)) key,
+        ];
+        String text = jsonEncode(<String, Object?>{
+          'body': kind,
+          if (queryOnly.isNotEmpty) 'query_only': queryOnly,
+          if (note._json.isNotEmpty) 'json': note._json,
+        });
+        if (text.length <= _maxLength) return text;
+        note._refuse = 'it has too many fields to note';
+      }
     } catch (_) {
       // the note never stops the record of the request
-      return <String, Object?>{'refuse': 'its input could not be read'};
+      note._refuse = 'its input could not be read';
     }
+    return jsonEncode(<String, Object?>{'refuse': note._refuse});
   }
+
+  /// the most characters of a note: it takes room from the input
+  static const int _maxLength = 2048;
 
   final List<String> _json = <String>[];
   String? _refuse;
+
+  static const String _tooLarge = 'it is too large to record in full';
+
+  /// The bytes that the walk of the body can still see. An input over it
+  /// is cut in the entry, so there is no need to read on.
+  int _left = Telescope.config?.maxEntryBytes ?? 64 * 1024;
 
   String _bodyKind(DoxRequest req) {
     RequestBody body = req.requestBody;
@@ -51,7 +69,10 @@ class ReplayNote {
         if (body.json is! Map) _refuse = 'its JSON body is not an object';
         return 'json';
       case BodyKind.urlEncoded:
-        if (_repeats(body.text ?? '')) {
+        String text = body.text ?? '';
+        if (text.length > 4 * _left) {
+          _refuse = _tooLarge;
+        } else if (_repeats(text)) {
           _refuse = 'its form has the same field more than one time';
         }
         return 'form';
@@ -61,13 +82,45 @@ class ReplayNote {
         _refuse = 'its body is not valid JSON';
       case BodyKind.other:
       case BodyKind.none:
-        int length = req.httpRequest.contentLength;
-        // -1 with a transfer encoding: a body of an unknown length
-        if (length > 0 || req.httpHeaders.value('transfer-encoding') != null) {
+        if (_hasBody(req, body.kind)) {
           _refuse = 'its body is not JSON or a form, and was not recorded';
         }
     }
     return 'none';
+  }
+
+  /// true when [req] has, or can have, a body that dox_core did not read
+  static bool _hasBody(DoxRequest req, BodyKind kind) {
+    int length = req.httpRequest.contentLength;
+    if (length >= 0) return length > 0;
+    if (req.httpHeaders.value('transfer-encoding') != null) return true;
+    // HTTP/2 needs no header for a body: only the kind of request tells
+    if (!req.httpRequest.protocolVersion.startsWith('2')) return false;
+    if (kind == BodyKind.other) return true;
+    return req.httpHeaders.value('content-type') == null &&
+        const <String>['POST', 'PUT', 'PATCH'].contains(req.httpRequest.method);
+  }
+
+  /// Refuse when the mask changed more of [uri] than values of the query:
+  /// `RequestReplay` can fill only these.
+  void _lookAtUri(Uri uri) {
+    String text = '$uri';
+    String masked = maskUri(uri);
+    if (masked == text) return;
+    List<String> before = text.split('&');
+    List<String> after = masked.split('&');
+    bool same = before.length == after.length;
+    for (int i = 0; same && i < before.length; i++) {
+      if (before[i] == after[i]) continue;
+      // the first part has the path; its value is after the `?`
+      int from = i == 0 ? text.indexOf('?') : 0;
+      int eq = from < 0 ? -1 : before[i].indexOf('=', from);
+      same =
+          eq >= 0 &&
+          after[i].startsWith(before[i].substring(0, eq + 1)) &&
+          after[i].contains(Telescope.hidden, eq);
+    }
+    if (!same) _refuse = 'a part of its URL is not recorded';
   }
 
   /// true when a field with no brackets is in the form [text] twice:
@@ -84,33 +137,47 @@ class ReplayNote {
 
   /// find what the shaper changes with no mark, or hides
   void _look(Object? value, String path) {
-    if (value is String) {
-      // a longer text is cut, with a mark
-      int max = Telescope.config?.maxContentBytes ?? 16 * 1024;
-      if (value.length <= max && !Shaper.isSafe(value)) {
-        _refuse ??= 'a text in it has a character that can not be stored';
-      }
+    if (_refuse != null) return;
+    _left -= 2 + (value is String ? value.length : 0);
+    if (_left < 0) {
+      _refuse = _tooLarge;
+    } else if (value is String) {
+      _text(value);
+    } else if (value is double) {
+      if (!value.isFinite) _refuse = 'a number in it is too large for JSON';
     } else if (value is List) {
-      for (int i = 0; i < value.length; i++) {
+      for (int i = 0; i < value.length && _refuse == null; i++) {
         _look(value[i], '$path.$i');
       }
     } else if (value is Map) {
       for (MapEntry<Object?, Object?> e in value.entries) {
-        String key = '${e.key}';
-        String at = path.isEmpty ? key : '$path.$key';
-        Object? v = e.value;
-        if (isHiddenField(key)) {
-          if (v is! String) _json.add(at);
-          continue;
-        }
-        if (v is String && Shaper.urlKeys.contains(key.toLowerCase())) {
-          String masked = maskUrlText(v);
-          if (masked != v && !masked.contains(Telescope.hidden)) {
-            _refuse ??= 'a part of the URL in "$at" is not recorded';
-          }
-        }
-        _look(v, at);
+        if (_refuse != null) return;
+        _field('${e.key}', e.value, path);
       }
+    }
+  }
+
+  void _field(String key, Object? value, String path) {
+    _left -= key.length;
+    _text(key);
+    String at = path.isEmpty ? key : '$path.$key';
+    if (isHiddenField(key)) {
+      _left -= 2;
+      if (value is! String) _json.add(at);
+      return;
+    }
+    if (value is String && Shaper.urlKeys.contains(key.toLowerCase())) {
+      String masked = maskUrlText(value);
+      if (masked != value && !masked.contains(Telescope.hidden)) {
+        _refuse ??= 'a part of the URL in "$at" is not recorded';
+      }
+    }
+    _look(value, at);
+  }
+
+  void _text(String text) {
+    if (!Shaper.isSafe(text)) {
+      _refuse ??= 'a text in it has a character that can not be stored';
     }
   }
 }
@@ -144,11 +211,17 @@ class RequestReplay {
         'The entry was too large to record in full, so it can not be replayed.',
       );
     }
-    Object? note = content['replay'];
-    if (note is! Map) {
+    Map<String, dynamic>? note;
+    try {
+      note = jsonDecode('${content[ReplayNote.key]}') as Map<String, dynamic>?;
+    } catch (_) {
+      // cut, or hidden
+    }
+    if (note == null) {
       throw ArgumentError(
-        'An older version of dox_telescope recorded this request, so it can '
-        'not be replayed. Send the request one time to record it again.',
+        'The entry does not have all that a replay needs. It was too large, '
+        'or an older version of dox_telescope recorded it. Send the request '
+        'one time to record it again.',
       );
     }
     if (note['refuse'] != null) {
@@ -251,6 +324,9 @@ class RequestReplay {
   ) {
     Object? kind = note['body'];
     if (kind == 'none') return null;
+    if (kind != 'json' && kind != 'form') {
+      throw ArgumentError('A newer dox_telescope recorded this request.');
+    }
     if (payload is! Map) {
       throw ArgumentError('The body was not recorded, so it can not be sent.');
     }
@@ -354,6 +430,9 @@ class _Filler {
   final Set<String> _json;
   final Set<String> _used = <String>{};
 
+  /// the paths of the hidden values so far
+  final Set<String> _seen = <String>{};
+
   /// the options that would give the hidden values with no value
   final Set<String> missing = <String>{};
 
@@ -383,6 +462,9 @@ class _Filler {
         out[key] = fill(v, at);
         continue;
       }
+      if (!_seen.add(at)) {
+        throw ArgumentError('Two hidden fields have the path "$at".');
+      }
       String? given = _valueOf(at);
       if (given != null) {
         out[key] = _json.contains(at) ? _parse(at, given) : given;
@@ -403,39 +485,32 @@ class _Filler {
   }
 
   /// [query] with a `?`, its hidden values filled or left out. The other
-  /// parts stay as they are. The parts end at `&` and `;`, as for the
-  /// mask.
+  /// fields stay as they are. A value that is hidden in part is given as
+  /// a whole.
   String query(String query) {
-    StringBuffer out = StringBuffer();
-    Map<String, int> runs = <String, int>{};
-    for (Match m in _part.allMatches(query)) {
-      String part = m.group(2)!;
-      int eq = part.indexOf('=');
-      if (eq < 0 || !part.contains(Telescope.hidden, eq)) {
-        out.write(m.group(0));
+    List<String> out = <String>[];
+    for (String field in query.split('&')) {
+      int eq = field.indexOf('=');
+      if (eq < 0 || !field.contains(Telescope.hidden, eq)) {
+        out.add(field);
         continue;
       }
-      String raw = part.substring(0, eq);
+      String raw = field.substring(0, eq);
       // `user[password]` is the path `user.password`
       String path = _decode(raw)
           .replaceAll(']', '')
           .replaceAll('[', '.')
           .replaceFirst(RegExp(r'\.$'), '');
-      // the same key again: each one had its own value
-      int run = runs.update(path, (int n) => n + 1, ifAbsent: () => 0);
-      String? given = _valueOf(run == 0 ? path : '$path.$run');
-      if (given == null) continue;
-      out.write('${m.group(1)}$raw=${Uri.encodeQueryComponent(given)}');
+      // the body, or the same key before it, had its own value
+      String at = path;
+      for (int n = 0; !_seen.add(at); n++) {
+        at = n == 0 ? 'query.$path' : 'query.$path.$n';
+      }
+      String? given = _valueOf(at);
+      if (given != null) out.add('$raw=${Uri.encodeQueryComponent(given)}');
     }
-    String text = '$out';
-    if (text.startsWith(RegExp('[&;]')) && !query.startsWith(text[0])) {
-      text = text.substring(1); // the first part was left out
-    }
-    return text.isEmpty ? '' : '?$text';
+    return out.isEmpty ? '' : '?${out.join('&')}';
   }
-
-  /// a separator and the part after it
-  static final RegExp _part = RegExp(r'(^|[&;])([^&;]*)');
 
   void refuseUnused() {
     for (String path in _values.keys) {

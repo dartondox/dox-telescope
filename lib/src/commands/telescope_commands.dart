@@ -675,7 +675,7 @@ class ReplayCommand extends _TelescopeReadCommand {
       } else if (arg.startsWith('-')) {
         // not the value: it can be a secret
         throw ArgumentError(
-          'Unknown option "${arg.split('=').first}". Usage: dox $usage',
+          'Unknown option "${arg.split(RegExp('[=: ]')).first}". Usage: dox $usage',
         );
       } else {
         ids.add(arg);

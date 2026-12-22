@@ -355,7 +355,7 @@ dox replay <id> --header="authorization: Bearer <token>" --set="user.password=<p
 dox replay <id> --without-hidden
 ```
 
-The name of a field in `--set` is its path, with dots: `user.password` for the query key `user[password]` or for the JSON field `password` in `user`. An item of a list has its index in the path: `items.0.token`. `--set` gives only hidden values. The command stops when the request has no hidden value with that path. When the hidden JSON value was not a text, give a JSON value: `--set="pin=1234"` then sends a number.
+The name of a field in `--set` is its path, with dots: `user.password` for the query key `user[password]` or for the JSON field `password` in `user`. An item of a list has its index in the path: `items.0.token`. When the query and the body have the same hidden field, `query.token` is the one of the query. `--set` gives only hidden values. The command stops when the request has no hidden value with that path. When the hidden JSON value was not a text, give a JSON value: `--set="pin=1234"` then sends a number.
 
 `--header` can also replace a header that is not hidden, or add a header.
 

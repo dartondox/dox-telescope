@@ -426,16 +426,17 @@ String maskUrlText(String text) {
   // the user info of `scheme://user:pass@host` and `//user:pass@host`
   int host = _authorityStart(out);
   if (host >= 0) {
-    // a URL in the query (`?next=https://...`) ends with its field
     bool inQuery = q >= 0 && host > q;
     int end = out.length;
-    for (String stop in <String>[
-      '/',
-      '?',
-      if (inQuery) ...<String>['&', ';'],
-    ]) {
+    for (String stop in <String>['/', '?']) {
       int i = out.indexOf(stop, host);
       if (i >= 0 && i < end) end = i;
+    }
+    if (inQuery) {
+      // `?next=https://a.com&email=b@c.com`: the URL ends with its field.
+      // With a `:` it can be a password that has a `&`: hide it.
+      int i = out.indexOf('&', host);
+      if (i >= 0 && i < end && !out.substring(host, i).contains(':')) end = i;
     }
     int user = end > host ? out.lastIndexOf('@', end - 1) : -1;
     if (user >= host) {
@@ -479,21 +480,23 @@ String _cutText(String text, int q, int hash, int at) {
   return '${text.substring(0, cut)}${Telescope.hidden}';
 }
 
-/// [query] with the values of the hidden fields hidden; the separators
-/// `&` and `;` and the rest stay as they are
-String _maskQuery(String query) {
-  StringBuffer out = StringBuffer();
+/// [query] with the values of the hidden fields hidden; the rest stays as
+/// it is. A field ends at `&`. A hidden field after a `;` counts too, and
+/// all after it up to the `&` is hidden: a `;` can be a part of the secret.
+String _maskQuery(String query) =>
+    query.split('&').map(_maskQueryField).join('&');
+
+String _maskQueryField(String field) {
   int start = 0;
-  for (int i = 0; i <= query.length; i++) {
-    if (i < query.length && query[i] != '&' && query[i] != ';') continue;
-    String part = query.substring(start, i);
+  for (String part in field.split(';')) {
     int eq = part.indexOf('=');
     String raw = eq < 0 ? part : part.substring(0, eq);
-    out.write(_hiddenQueryKey(raw) ? '$raw=${Telescope.hidden}' : part);
-    if (i < query.length) out.write(query[i]);
-    start = i + 1;
+    if (_hiddenQueryKey(raw)) {
+      return '${field.substring(0, start)}$raw=${Telescope.hidden}';
+    }
+    start += part.length + 1;
   }
-  return out.toString();
+  return field;
 }
 
 bool _hiddenQueryKey(String raw) {
