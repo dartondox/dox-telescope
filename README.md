@@ -148,9 +148,18 @@ Telescope changes only the parts of a URL that can hold a secret: the user and p
 
 In a field with a different name, for example `webhook_url`, a URL is stored in full. Add that name to `hiddenFields`.
 
-The recorded address of a request can still show the secrets of a URL that is a query value, for example `?url=https%3A%2F%2F...`. To hide the full value, add the name of the field to `hiddenFields`. Do not add `uri`: this also hides the address of all recorded requests, and `dox replay` can not send them. `url` also hides the address of outgoing HTTP requests.
+The recorded address of a request can still show the secrets of a URL that is a query value, for example `?url=https%3A%2F%2F...`. To hide the full value, add the name of the field to `hiddenFields`. Do not add `uri`: this also hides the address of all recorded requests, and `dox replay` can not send them. `url` also hides the `url` field of outgoing HTTP requests. Their `summary` still shows the address.
 
-The names have no case. Give your own lists to change them.
+The names have no case. Give your own lists to change them. Your list replaces the default list, so keep the default names in it:
+
+```dart
+TelescopeConfig(
+  hiddenFields: <String>[
+    ...TelescopeConfig.defaultHiddenFields,
+    'webhook_url',
+  ],
+)
+```
 
 A text value that is longer than `maxContentBytes` (default 16 KB of UTF-8) is cut. One entry is at most `maxEntryBytes` (default 64 KB of UTF-8 JSON): when a body has too many fields, Telescope keeps the first fields and writes how many it left out. Each isolate keeps at most `maxBufferBytes` (default 16 MB) of entries in memory. When the buffer is full, Telescope drops new entries until the next write, and writes one line about it to stderr.
 
