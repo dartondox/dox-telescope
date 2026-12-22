@@ -28,7 +28,7 @@ class AppTelescopeProvider extends TelescopeProvider {
 - `enabled` is on by default only when `APP_ENV` is `development`, `local`, `test` or `testing`. When it is off, Telescope adds nothing.
 - Outside the local environments the dashboard gives 403 until the config has `authorize`. Use `middleware: <Object>[AuthMiddleware()]` so `authorize` can read `req.auth`.
 - Do not write your own hooks for the watched packages. The provider connects all watchers. Remove a watcher from `watchers` to stop it.
-- Secret headers and fields are hidden before they are stored (`hiddenHeaders`, `hiddenFields`). Add your own secret field names to `hiddenFields`.
+- Secret headers and fields are hidden before they are stored (`hiddenHeaders`, `hiddenFields`). To add your own secret field names, set `hiddenFields` to `<String>[...TelescopeConfig.defaultHiddenFields, 'my_field']`. Your list replaces the default list.
 - Entries outside a request, a job or a task are recorded only in the web server process.
 - `connection` picks the database connection of the tables. Run the migration on the same connection.
 - `dox telescope:prune --hours=N` and `dox telescope:clear` use the database of `.env`.
