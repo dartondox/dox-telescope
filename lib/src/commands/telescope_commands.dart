@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,7 @@ import '../dashboard/timeline.dart';
 import '../dashboard/trace_totals.dart';
 import '../dashboard/trace_view.dart';
 import '../entry.dart';
+import '../replay.dart';
 import '../search_query.dart';
 import '../store.dart';
 import '../telescope_config.dart';
@@ -627,4 +629,148 @@ class TelescopeShowCommand extends _TelescopeReadCommand {
       },
     };
   }
+}
+
+/// `dox replay <id>`: send a recorded request again, to the app that
+/// runs on this machine, and print the old and the new answer as JSON.
+class ReplayCommand extends _TelescopeReadCommand {
+  ReplayCommand({super.driver});
+
+  @override
+  String get name => 'replay';
+
+  @override
+  String get description => 'Send a request that Telescope recorded again';
+
+  @override
+  String get usage =>
+      'replay <id> [--base=<address>] [--header="<name>: <value>"] '
+      '[--set="<field>=<value>"] [--without-hidden] [--timeout=30] '
+      '[--url=<database url>]';
+
+  @override
+  Future<void> work(TelescopeStore store, List<String> args) async {
+    List<String> ids = <String>[];
+    Map<String, String> headers = <String, String>{};
+    Map<String, String> values = <String, String>{};
+    bool withoutHidden = false;
+    int timeout = 30;
+    Uri? base;
+    for (String arg in args) {
+      if (arg == '--without-hidden') {
+        withoutHidden = true;
+      } else if (arg.startsWith('--base=')) {
+        base = _base(arg.substring(7));
+      } else if (arg.startsWith('--header=')) {
+        var (String name, String value) = _pair(arg.substring(9), ':');
+        headers[name.toLowerCase()] = value.trim();
+      } else if (arg.startsWith('--set=')) {
+        var (String name, String value) = _pair(arg.substring(6), '=');
+        values[name] = value;
+      } else if (arg.startsWith('--timeout=')) {
+        timeout = int.tryParse(arg.substring(10)) ?? 0;
+        if (timeout < 1) {
+          throw ArgumentError('--timeout is a number of seconds, 1 or more.');
+        }
+      } else if (arg.startsWith('-')) {
+        // not the value: it can be a secret
+        throw ArgumentError(
+          'Unknown option "${arg.split(RegExp('[=: ]')).first}". Usage: dox $usage',
+        );
+      } else {
+        ids.add(arg);
+      }
+    }
+    if (ids.length != 1) throw ArgumentError('Usage: dox $usage');
+    StoredEntry? entry = await store.find(ids.single);
+    if (entry == null) {
+      throw ArgumentError('No Telescope entry has the id "${ids.single}".');
+    }
+    if (entry.type != EntryType.request) {
+      throw ArgumentError(
+        'The entry "${ids.single}" is not a request. Find the id of a request '
+        'with `dox telescope:list requests`.',
+      );
+    }
+    Map<String, Object?> content = entry.content;
+    RequestReplay replay = RequestReplay.of(
+      content,
+      headers: headers,
+      values: values,
+      withoutHidden: withoutHidden,
+    );
+    // the recorded host is for the routes of a domain. Another server
+    // gets its own name.
+    if (base != null && !headers.containsKey('host')) {
+      replay.headers.remove('host');
+    }
+    Uri to = base ?? Uri.parse('http://localhost:${_port()}');
+    ReplayAnswer answer;
+    try {
+      answer = await replay.send(to, timeout: Duration(seconds: timeout));
+    } on TimeoutException {
+      throw ArgumentError('$to gave no full answer in $timeout seconds.');
+    } on IOException catch (error) {
+      // the text of an HttpException has the URL, with the given secrets
+      String why = error is HttpException ? error.message : '$error';
+      throw ArgumentError(
+        'The request to $to failed: $why\n'
+        'Make sure that the app runs, or give its address with --base.',
+      );
+    } on FormatException {
+      // its message has the value, which can be a secret
+      throw ArgumentError(
+        'The request can not be sent: a header has a name or a value that '
+        'HTTP does not allow.',
+      );
+    }
+    _TelescopeReadCommand._print(<String, Object?>{
+      'request': <String, Object?>{
+        'method': replay.method,
+        'base': '$to',
+        // as recorded: with no secret that --set gave
+        'uri': content['uri'],
+      },
+      'recorded': <String, Object?>{
+        'status': content['status'],
+        'duration_ms': content['duration'],
+      },
+      'replay': <String, Object?>{
+        'status': answer.status,
+        'duration_ms': _TelescopeReadCommand._ms(answer.time.inMicroseconds),
+        if (answer.location != null) 'location': answer.location,
+        'body': answer.body,
+      },
+      'same_status': answer.status == content['status'],
+    });
+  }
+
+  static (String, String) _pair(String text, String separator) {
+    int at = text.indexOf(separator);
+    if (at < 1) {
+      throw ArgumentError(
+        'Use --header="<name>: <value>" and --set="<field>=<value>".',
+      );
+    }
+    return (text.substring(0, at).trim(), text.substring(at + 1));
+  }
+
+  static Uri _base(String text) {
+    Uri? uri = Uri.tryParse(text);
+    if (uri == null ||
+        !(uri.isScheme('http') || uri.isScheme('https')) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      throw ArgumentError('--base is an address like http://localhost:3000.');
+    }
+    return uri;
+  }
+
+  /// the port of the app: `APP_PORT`, `PORT`, else the default of dox_core
+  static int _port() =>
+      int.tryParse(Env.get<String>('APP_PORT')) ??
+      int.tryParse(Env.get<String>('PORT')) ??
+      3000;
 }

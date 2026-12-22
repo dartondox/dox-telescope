@@ -63,6 +63,10 @@ class Shaper {
 
   static const String hidden = '********';
 
+  /// the field of an entry that is no value of the app: the search does
+  /// not find it
+  static const String noSearchKey = '_replay';
+
   /// the JSON of the last [shape]: it is stored as it is
   String json = '{}';
 
@@ -153,7 +157,11 @@ class Shaper {
       }
     }
 
-    walk(shaped);
+    if (shaped is Map && shaped.containsKey(noSearchKey)) {
+      walk(<Object?, Object?>{...shaped}..remove(noSearchKey));
+    } else {
+      walk(shaped);
+    }
     String text = out.toString();
     if (text.length <= maxSearchText) return text;
     int end = maxSearchText;

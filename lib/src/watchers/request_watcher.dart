@@ -7,6 +7,7 @@ import 'package:dox_orm/dox_orm.dart' show Model;
 import 'package:dox_core/isolate/group_identity.dart';
 
 import '../entry.dart';
+import '../replay.dart';
 import '../telescope.dart';
 import '../watcher.dart';
 
@@ -95,6 +96,8 @@ class RequestWatcher extends Watcher {
         'ip': req.ip(),
         'user': userId == null ? null : '$userId',
         'headers': hideHeaders(_headers(req)),
+        // small, and before the answer: a large answer cuts what is after it
+        ReplayNote.key: ReplayNote.of(req),
         'payload': payload,
         'session': session,
         'response_headers': hideHeaders(<String, Object?>{

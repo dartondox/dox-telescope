@@ -35,3 +35,4 @@ class AppTelescopeProvider extends TelescopeProvider {
 - `Telescope.dump(value)` records a value in the batch of the request.
 - `dox telescope:pause`, `telescope:resume`, `telescope:monitor [tag]` and `telescope:unmonitor <tag>` do the same as the dashboard buttons.
 - `dox telescope:list` and `dox telescope:show <id>` print the entries and the traces as JSON. The skill `dox-telescope-debug` shows how to use them.
+- `dox replay <id>` sends a recorded request again to the app that runs on `localhost`. It is a real request, so a `POST` changes the data again. The skill `dox-telescope-debug` shows how to use it.

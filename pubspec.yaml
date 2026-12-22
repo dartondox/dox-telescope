@@ -32,6 +32,6 @@ dev_dependencies:
 # The `dox` CLI finds the commands of this package here
 # (`dox telescope:install`, `telescope:table`, `telescope:list`,
 # `telescope:show`, `telescope:pause`, `telescope:resume`, `telescope:monitor`,
-# `telescope:unmonitor`, `telescope:prune`, `telescope:clear`).
+# `telescope:unmonitor`, `telescope:prune`, `telescope:clear`, `replay`).
 dox:
   commands: package:dox_telescope/commands.dart

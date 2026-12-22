@@ -30,6 +30,7 @@ void main() {
       'telescope:table',
       'telescope:list',
       'telescope:show',
+      'replay',
       'telescope:pause',
       'telescope:resume',
       'telescope:monitor',

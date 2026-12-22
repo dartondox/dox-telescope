@@ -288,7 +288,7 @@ dox telescope:show <id>
 | `time_ms` | The time in queries (`query`), HTTP calls (`http`), Redis (`redis`) and the app (`app`). |
 | `queries`, `errors` | The number of queries and of errors. |
 | `slowest` | The slowest span. |
-| `spans` | The spans in the order of their start time. A query that ran more than one time is one span with a `count` and the total time of its runs. Its `id` is the first slow run, if there is one. |
+| `spans` | The spans in the order of their start time. A query that ran more than one time is one span with a `count` and the total time of its runs. Its `id` is the first run with an error. If there is no error, it is the first slow run, else the first run. |
 
 Each span has an `id`. Give it to `telescope:show` to see that entry in full. The trace shows the first 200 spans. It always shows the errors and the slow spans. `spans_left_out` is the number of the other spans.
 
@@ -306,13 +306,84 @@ Telescope writes new entries after `flushInterval` (1 second). Wait for that tim
 
 `telescope:list` and `telescope:show` only read. They use the same database as the commands in [Cleanup](#cleanup). They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
 
-The package has a skill for coding agents, `dox-telescope-debug`. It shows the agent how to use the commands. Install it in your app:
+The package has a skill for coding agents, `dox-telescope-debug`. It shows the agent how to use the commands and `dox replay`. Install it in your app:
 
 ```bash
 dart run skills@ get
 ```
 
 WARNING: Telescope does not hide the values of SQL queries, the text of log lines and the messages of exceptions. An agent can send this data to its AI provider. Do not use the commands on a database with the data of real users.
+
+## Send a recorded request again
+
+After you correct a bug, send the request that showed the bug again. `dox replay` makes the request from its record, so you do not make it by hand:
+
+```bash
+dox replay <id>
+```
+
+The `id` is the id of an entry of the type `requests`. Find it with `dox telescope:list requests`. The name of the command is `replay`, not `telescope:replay`. The app must run, and the database must run.
+
+CAUTION: A replay is a real request. A `POST`, `PUT`, `PATCH` or `DELETE` changes the data again. It can also send an email again or take a payment again.
+
+The command sends the request to `http://localhost`, on the port of `APP_PORT`. If `APP_PORT` is not set, it uses `PORT`. If `PORT` is not set, it uses 3000. It never sends the request to the recorded host. To use another address, give `--base`. The command then does not send the recorded `Host` header. Do not give the address of a server that has the data of real users.
+
+The command prints the recorded answer and the new answer as JSON:
+
+```json
+{"request":{"method":"POST","base":"http://localhost:3000","uri":"/posts"},"recorded":{"status":500,"duration_ms":41.2},"replay":{"status":201,"duration_ms":12.8,"body":{"id":7}},"same_status":false}
+```
+
+| Key | Value |
+| --- | --- |
+| `request` | The `method`, the address (`base`) and the recorded `uri`. |
+| `recorded` | The `status` and the `duration_ms` of the recorded request. |
+| `replay` | The `status`, the `duration_ms` and the `body` of the new answer. The `body` is JSON, or text when the answer is not JSON. |
+| `same_status` | `true` when the two statuses are the same. |
+
+The command does not follow a redirect. `replay` then has the `location` of the redirect. Telescope records the replay as a new request. To find it, wait for `flushInterval`, then run `dox telescope:list requests --limit=1`.
+
+### Hidden values
+
+Telescope does not store the [hidden values](#data-that-is-hidden), for example a password or the `authorization` header. When the request has hidden values, the command prints their names and stops. It sends nothing. Then do one of these:
+
+- Give each value. `--header` gives a header. `--set` gives a hidden field of the query or the body.
+- Use `--without-hidden`. The command then sends the request without the hidden headers and fields.
+
+```bash
+dox replay <id> --header="authorization: Bearer <token>" --set="user.password=<password>"
+dox replay <id> --without-hidden
+```
+
+The name of a field in `--set` is its path, with dots: `user.password` for the query key `user[password]` or for the JSON field `password` in `user`. An item of a list has its index in the path: `items.0.token`. When the query and the body have the same hidden field, `query.token` is the one of the query. `--set` gives only hidden values. The command stops when the request has no hidden value with that path. When the hidden JSON value was not a text, give a JSON value: `--set="pin=1234"` then sends a number.
+
+`--header` can also replace a header that is not hidden, or add a header.
+
+CAUTION: A value on the command line can stay in the history of your shell. The command does not print the values that you give, but the answer of the app can have them.
+
+### Requests that the command refuses
+
+The record is not always the full request. The command refuses these requests, because a different request gives a result that is not correct:
+
+- a request with files (`multipart/form-data`). Telescope does not record files.
+- a request with a body that is not a JSON object or a form (`application/x-www-form-urlencoded`), for example a JSON list or plain text
+- a request with a value that Telescope cut because it was too long, and an entry that was too large to record in full
+- a form that has the same field more than one time without brackets, for example `tags=a&tags=b`
+- a request that an older version of `dox_telescope` recorded. Send it one time to record it again.
+- a request with a URL field (for example `url` or `link`) that has a user name, a password or a `#` part. Telescope does not store these parts.
+
+### Options
+
+| Option | Use |
+| --- | --- |
+| `--base=<address>` | The address of the app, for example `http://localhost:8080`. It must start with `http://` or `https://`. |
+| `--header="<name>: <value>"` | Sends this header. You can give the option more than one time. |
+| `--set="<path>=<value>"` | Gives a hidden value of the query or the body. You can give the option more than one time. |
+| `--without-hidden` | Sends the request without the hidden values that you did not give. |
+| `--timeout=30` | The time to wait for the full answer, in seconds. The default is 30. |
+| `--url=<database url>` | Reads the entry from another database. The default is the database of the commands in [Cleanup](#cleanup). |
+
+When the command fails, the message goes to stderr and the exit code is 1. The command runs only when `APP_ENV` is `development`, `local`, `test` or `testing`.
 
 ## Pause and monitor from the command line
 
