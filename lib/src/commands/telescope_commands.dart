@@ -644,7 +644,7 @@ class ReplayCommand extends _TelescopeReadCommand {
 
   @override
   String get usage =>
-      'replay <id> [--base=http://localhost:3000] [--header="<name>: <value>"] '
+      'replay <id> [--base=<address>] [--header="<name>: <value>"] '
       '[--set="<field>=<value>"] [--without-hidden] [--timeout=30] '
       '[--url=<database url>]';
 
@@ -711,12 +711,18 @@ class ReplayCommand extends _TelescopeReadCommand {
     } on TimeoutException {
       throw ArgumentError('$to gave no full answer in $timeout seconds.');
     } on IOException catch (error) {
+      // the text of an HttpException has the URL, with the given secrets
+      String why = error is HttpException ? error.message : '$error';
       throw ArgumentError(
-        'The request to $to failed: $error\n'
+        'The request to $to failed: $why\n'
         'Make sure that the app runs, or give its address with --base.',
       );
-    } on FormatException catch (error) {
-      throw ArgumentError('The request can not be sent: ${error.message}');
+    } on FormatException {
+      // its message has the value, which can be a secret
+      throw ArgumentError(
+        'The request can not be sent: a header has a name or a value that '
+        'HTTP does not allow.',
+      );
     }
     _TelescopeReadCommand._print(<String, Object?>{
       'request': <String, Object?>{
@@ -754,6 +760,7 @@ class ReplayCommand extends _TelescopeReadCommand {
     if (uri == null ||
         !(uri.isScheme('http') || uri.isScheme('https')) ||
         uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
         uri.hasQuery ||
         uri.hasFragment) {
       throw ArgumentError('--base is an address like http://localhost:3000.');

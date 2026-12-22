@@ -3,12 +3,14 @@
 - New: `dox telescope:list [type]` and `dox telescope:show <id>` print entries as JSON, for coding agents and scripts. `telescope:show` also prints the trace of the request, job or task: the time in queries, HTTP calls, Redis and the app, the slowest span, the errors and the queries that ran more than one time. The two commands only read. They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
 - New: `dox telescope:show <id> --only=<filter>` shows only some spans of the trace: `queries`, `http`, `redis`, `cache`, `logs`, `errors` or `slow`.
 - New: `dox telescope:pause`, `telescope:resume`, `telescope:monitor [tag]` and `telescope:unmonitor <tag>`. They do the same as the pause button and the Monitoring page of the dashboard.
-- New: the skill `dox-telescope-debug` shows a coding agent how to debug an app with the two commands.
+- New: `dox replay <id>` sends a recorded request again to the app on `http://localhost`, and prints the recorded status and the new status as JSON. Use it after you correct a bug. It is a real request: a `POST`, `PUT`, `PATCH` or `DELETE` changes the data again. When the request has hidden values, the command prints their names and stops. Give them with `--header` and `--set`, or use `--without-hidden`. The command refuses a request with files, with a body that is not a JSON object or a form, or with a value that was cut. It runs only when `APP_ENV` is `development`, `local`, `test` or `testing`.
+- New: the skill `dox-telescope-debug` shows a coding agent how to debug an app with these commands.
 - Fix: `dox telescope:prune` and `dox telescope:clear` do not print their SQL. Their errors go to stderr, and they do not make a SQLite file that is not there.
 - Fix: the trace of a request, job or task with more than 1,000 entries also shows the exceptions, the other errors and the slow entries after the first 1,000 (up to 100 of each).
 - Fix: an entry that is too large keeps its short fields, also when its texts have many quotes (like JSON in a query value or in the data of a job). A slow query keeps its SQL, its time and its `slow` mark, and a failed job keeps its error.
 - Fix: a trace of more than 500 rows shows the errors and the slow spans before the other spans.
 - Fix: a dump shows its value in the trace.
+- Fix: a request with a URL and an `@` in its query (`?next=https://a.com&email=b@c.com`) keeps its query in the record. Before, Telescope removed a part of it. The user name and the password of a URL in a query show as `********`.
 
 ## 0.0.2
 

@@ -372,6 +372,11 @@ Map<String, Object?> hideHeaders(Map<String, Object?> headers) {
   };
 }
 
+/// true when the value of the field [name] is stored as `********`. Not
+/// exported.
+bool isHiddenField(String name) =>
+    Telescope._hiddenFields.contains(name.toLowerCase());
+
 /// the headers whose value is a URL
 const Set<String> _urlHeaders = <String>{
   'referer',
@@ -421,14 +426,22 @@ String maskUrlText(String text) {
   // the user info of `scheme://user:pass@host` and `//user:pass@host`
   int host = _authorityStart(out);
   if (host >= 0) {
+    // a URL in the query (`?next=https://...`) ends with its field
+    bool inQuery = q >= 0 && host > q;
     int end = out.length;
-    for (String stop in <String>['/', '?']) {
+    for (String stop in <String>[
+      '/',
+      '?',
+      if (inQuery) ...<String>['&', ';'],
+    ]) {
       int i = out.indexOf(stop, host);
       if (i >= 0 && i < end) end = i;
     }
     int user = end > host ? out.lastIndexOf('@', end - 1) : -1;
     if (user >= host) {
-      out = '${out.substring(0, host)}${out.substring(user + 1)}';
+      // in a query the mark stays: the value is the input of the app
+      String mark = inQuery ? '${Telescope.hidden}@' : '';
+      out = '${out.substring(0, host)}$mark${out.substring(user + 1)}';
       q = out.indexOf('?');
     }
   }

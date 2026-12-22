@@ -110,14 +110,17 @@ void main() {
   }
 
   /// the JSON that `dox replay` prints, or null when it fails
-  Future<Map<String, dynamic>?> replay(List<String> args) async {
+  Future<Map<String, dynamic>?> replay(
+    List<String> args, {
+    bool base = true,
+  }) async {
     List<String> out = <String>[];
     errors.lines.clear();
     await IOOverrides.runZoned(
       () => runZoned(
         () =>
             ReplayCommand(driver: SqlQueryBuilder().getDBDriver(c))
-                .run(<String>['--base=${client.baseUri}', ...args]),
+                .run(<String>[if (base) '--base=${client.baseUri}', ...args]),
         zoneSpecification: ZoneSpecification(
           print: (Zone _, ZoneDelegate _, Zone _, String line) => out.add(line),
         ),
@@ -250,13 +253,13 @@ void main() {
           for (int i = 0; i < 12000; i++) 'field$i': i,
         }),
       ),
-      'had another body': await record(
+      'body is not an object': await record(
         'POST',
         '/things/1',
         headers: json,
         body: '[1,2]',
       ),
-      'only a JSON object or a form': await record(
+      'not JSON or a form': await record(
         'POST',
         '/things/1',
         headers: <String, String>{'content-type': 'text/plain'},
@@ -318,12 +321,175 @@ void main() {
       (<String>[get.uuid, '--header=bad name: x'], 'can not be sent'),
       (<String>[get.uuid, '--nope'], 'Unknown option'),
       (<String>[get.uuid, '--base=ftp://localhost'], '--base is'),
+      (<String>[get.uuid, '--base=http://u:p@localhost'], '--base is'),
       // no server there
       (<String>[get.uuid, '--base=http://127.0.0.1:1'], 'failed'),
     ]) {
       exitCode = 0;
       expect(await replay(args), isNull, reason: '$args');
       expect(errors.lines.single, contains(error), reason: '$args');
+    }
+  });
+
+  /// the entry of a POST with a JSON [body] to [target]
+  Future<StoredEntry> post(String target, String body, {bool form = false}) =>
+      record(
+        'POST',
+        target,
+        headers: <String, String>{
+          'content-type': form
+              ? 'application/x-www-form-urlencoded'
+              : 'application/json',
+        },
+        body: body,
+      );
+
+  test('the query and the body stay apart', () async {
+    for (var (String target, String body, bool form)
+        in <(String, String, bool)>[
+          // the same field and value in both
+          ('/things/1?page=2', '{"page":"2","n":1}', false),
+          ('/things/1?page=2', 'page=2&n=1', true),
+          ('/things/1?a[b]=1', '{"a":{"b":"1"},"n":1}', false),
+          // a URL field, which the payload masks and the uri does not
+          (
+            '/things/1?url=https%3A%2F%2Fx.com%2F%3Ftoken%3Dabc',
+            '{"n":1}',
+            false,
+          ),
+          // a URL and an @ in the query
+          ('/things/1?next=https://c&email=a@b.com', '{"n":1}', false),
+        ]) {
+      StoredEntry e = await post(target, body, form: form);
+      Map<String, Object?> first = _Router.last;
+      _Router.last = <String, Object?>{};
+      expect(await replay(<String>[e.uuid]), isNotNull, reason: target);
+      expect(_Router.last['query'], first['query'], reason: target);
+      expect(_Router.last['body'], first['body'], reason: target);
+    }
+    // each one is hidden, with its own value
+    StoredEntry e = await post('/things/1?token=q', '{"token":"b","n":1}');
+    await replay(<String>[e.uuid, '--set=token=same']);
+    expect(_Router.last['query'], <String, String>{'token': 'same'});
+    expect(_Router.last['body'], <String, Object?>{'token': 'same', 'n': 1});
+  });
+
+  test('a URL that is hidden in part is a hidden value', () async {
+    StoredEntry e = await post(
+      '/things/1',
+      '{"callback_url":"https://x.com/cb?token=abc&a=1"}',
+    );
+    expect(await replay(<String>[e.uuid]), isNull);
+    expect(errors.lines.single, contains('--set="callback_url=<value>"'));
+    exitCode = 0;
+    String url = 'https://x.com/cb?token=abc&a=1';
+    await replay(<String>[e.uuid, '--set=callback_url=$url']);
+    expect(_Router.last['body'], <String, String>{'callback_url': url});
+    // user info in a URL of the query
+    e = await record('GET', '/things/1?next=https://u:p@x.com/a&b=1');
+    expect(e.content['uri'], '/things/1?next=https://********@x.com/a&b=1');
+    expect(await replay(<String>[e.uuid]), isNull);
+    expect(errors.lines.single, contains('--set="next=<value>"'));
+  });
+
+  test('a loss that leaves no mark in the payload is refused', () async {
+    for (var (String body, bool form, String error) in <(String, bool, String)>[
+      ('{"a":{"url":"https://u:p@x.com/d#part"}}', false, 'URL in "a.url"'),
+      ('tags=a&tags=b&n=1', true, 'more than one time'),
+      ('[]', false, 'not an object'),
+      ('42', false, 'not an object'),
+      (r'{"a":"x\u0000y"}', false, 'can not be stored'),
+    ]) {
+      StoredEntry e = await post('/things/1', body, form: form);
+      _Router.last = <String, Object?>{};
+      exitCode = 0;
+      expect(await replay(<String>[e.uuid]), isNull, reason: body);
+      expect(errors.lines.single, contains(error), reason: body);
+      expect(_Router.last, isEmpty, reason: body);
+    }
+  });
+
+  test('--set keeps the type of a JSON value', () async {
+    StoredEntry e = await post('/things/1', '{"token":123,"secret":"1"}');
+    await replay(<String>[e.uuid, '--set=token=123', '--set=secret=1']);
+    expect(_Router.last['body'], <String, Object?>{
+      'token': 123,
+      'secret': '1',
+    });
+    expect(
+      await replay(<String>[e.uuid, '--set=token=S3 CRET', '--set=secret=1']),
+      isNull,
+    );
+    expect(errors.lines.single, isNot(contains('S3')));
+  });
+
+  test('the parts of a query stay in their place', () {
+    String target(String uri, Map<String, String> values) => RequestReplay.of(
+      <String, Object?>{
+        'method': 'GET',
+        'uri': uri,
+        'headers': <String, String>{},
+        'replay': <String, String>{'body': 'none'},
+      },
+      values: values,
+      withoutHidden: true,
+    ).target;
+    String h = Telescope.hidden;
+    expect(
+      target('/a?token=$h;b=2&c=3', <String, String>{'token': 'x'}),
+      '/a?token=x;b=2&c=3',
+    );
+    expect(target('/a?a=1;token=$h&c=3', <String, String>{}), '/a?a=1&c=3');
+    expect(target('/a?token=$h&c=3', <String, String>{}), '/a?c=3');
+    expect(target('/a?token=$h', <String, String>{}), '/a');
+    expect(
+      target('/a?password[]=$h&password[]=$h', <String, String>{
+        'password': '1',
+        'password.1': '2',
+      }),
+      '/a?password[]=1&password[]=2',
+    );
+  });
+
+  test('no error shows a secret', () async {
+    // a server that closes each connection with no answer
+    ServerSocket server = await ServerSocket.bind('127.0.0.1', 0);
+    server.listen((Socket s) => s.listen((_) => s.destroy(), onError: (_) {}));
+    StoredEntry e = await record('GET', '/things/1?token=x');
+    expect(
+      await replay(<String>[
+        e.uuid,
+        '--set=token=S3CRET',
+        '--base=http://127.0.0.1:${server.port}',
+      ]),
+      isNull,
+    );
+    await server.close();
+    expect(errors.lines.single, contains('failed'));
+    expect(errors.lines.single, isNot(contains('S3CRET')));
+    exitCode = 0;
+    expect(
+      await replay(<String>[
+        e.uuid,
+        '--without-hidden',
+        '--header=authorization: Bearer S3CRET…',
+      ]),
+      isNull,
+    );
+    expect(errors.lines.single, contains('can not be sent'));
+    expect(errors.lines.single, isNot(contains('S3CRET')));
+  });
+
+  test('with no --base it goes to localhost on APP_PORT', () async {
+    StoredEntry e = await record('GET', '/things/1');
+    for (String key in <String>['APP_PORT', 'PORT']) {
+      Env().env = <String, String>{
+        'APP_ENV': 'local',
+        key: '${client.baseUri.port}',
+      };
+      Map<String, dynamic> out = (await replay(<String>[e.uuid], base: false))!;
+      expect(out['request']['base'], 'http://localhost:${client.baseUri.port}');
+      expect(out['replay']['status'], 200);
     }
   });
 
@@ -341,6 +507,7 @@ void main() {
       'method': 'GET',
       'uri': uri,
       'headers': <String, String>{},
+      'replay': <String, String>{'body': 'none'},
     };
     expect(
       RequestReplay.of(content('http://prod.example.com/a?b=1')).target,
