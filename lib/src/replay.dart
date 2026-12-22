@@ -28,6 +28,8 @@ class ReplayNote {
     try {
       String kind = note._bodyKind(req);
       if (note._refuse == null) note._lookAtUri(req.uri);
+      note._lookAtReferer(req.httpHeaders.value('referer'));
+      req.query.keys.forEach(note._text);
       Map<String, dynamic> body = req.body;
       if (note._refuse == null && kind != 'none') note._look(body, '');
       if (note._refuse == null) {
@@ -105,7 +107,8 @@ class ReplayNote {
   /// `RequestReplay` can fill only these.
   void _lookAtUri(Uri uri) {
     String text = '$uri';
-    String masked = maskUri(uri);
+    // twice, like the record: the watcher masks it, and then the shaper
+    String masked = maskUrlText(maskUri(uri));
     if (masked == text) return;
     List<String> before = text.split('&');
     List<String> after = masked.split('&');
@@ -115,12 +118,22 @@ class ReplayNote {
       // the first part has the path; its value is after the `?`
       int from = i == 0 ? text.indexOf('?') : 0;
       int eq = from < 0 ? -1 : before[i].indexOf('=', from);
+      // `?token` is `?token=` for the app
+      String name = eq < 0 ? '${before[i]}=' : before[i].substring(0, eq + 1);
       same =
-          eq >= 0 &&
-          after[i].startsWith(before[i].substring(0, eq + 1)) &&
-          after[i].contains(Telescope.hidden, eq);
+          from >= 0 &&
+          after[i].startsWith(name) &&
+          after[i].contains(Telescope.hidden, name.length);
     }
     if (!same) _refuse = 'a part of its URL is not recorded';
+  }
+
+  void _lookAtReferer(String? referer) {
+    if (referer == null) return;
+    String masked = maskUrlText(referer);
+    if (masked != referer && !masked.contains(Telescope.hidden)) {
+      _refuse ??= 'a part of its Referer header is not recorded';
+    }
   }
 
   /// true when a field with no brackets is in the form [text] twice:

@@ -10,6 +10,7 @@ import 'package:dox_telescope/dox_telescope.dart';
 import 'package:dox_telescope/src/replay.dart';
 import 'package:dox_telescope/src/search_query.dart';
 import 'package:dox_telescope/src/store.dart';
+import 'package:dox_telescope/src/telescope.dart' show maskUrlText;
 import 'package:test/test.dart';
 
 import 'review2_test.dart' show FakeStderr;
@@ -427,6 +428,8 @@ void main() {
       '/things/1?a=1&https://u:p@x.com/a?b=1',
       // the mask took a part of the next field too
       '/things/1?next=https://c:80&email=a@b.com',
+      // the second mask of the record changes more than the first
+      '/things/1?token=https://x/cb&cb=http://c:80&user=a@b.com&page=2',
     ]) {
       StoredEntry e = await record('GET', target);
       _Router.last = <String, Object?>{};
@@ -439,6 +442,38 @@ void main() {
       expect(errors.lines.single, contains('a part of its URL'));
       expect(_Router.last, isEmpty, reason: target);
     }
+  });
+
+  test('a changed Referer or query name is refused', () async {
+    StoredEntry e = await record(
+      'GET',
+      '/things/1',
+      headers: <String, String>{'referer': 'http://u:p@h/x'},
+    );
+    expect(await replay(<String>[e.uuid]), isNull);
+    expect(errors.lines.single, contains('Referer'));
+    exitCode = 0;
+    e = await post('/things/1?%00a=1', '{"b":1}');
+    expect(await replay(<String>[e.uuid]), isNull);
+    expect(errors.lines.single, contains('can not be stored'));
+    exitCode = 0;
+    e = await record('GET', '/things/1?token&a=1');
+    Object? first = _Router.last['query'];
+    await replay(<String>[e.uuid, '--set=token=']);
+    expect(_Router.last['query'], first);
+  });
+
+  test('a user name and a password after a & stay hidden', () {
+    expect(
+      maskUrlText('/a?url=https://me&co:s3cret@db.host/x'),
+      isNot(contains('s3cret')),
+    );
+    expect(
+      maskUrlText('/a?url=https://a.com&proxy=bob:pw1@10.0.0.1'),
+      isNot(contains('pw1')),
+    );
+    String plain = '/a?next=https://a.com&email=b@c.com';
+    expect(maskUrlText(plain), plain);
   });
 
   test('a secret with a separator is hidden, and given as a whole', () async {

@@ -434,9 +434,10 @@ String maskUrlText(String text) {
     }
     if (inQuery) {
       // `?next=https://a.com&email=b@c.com`: the URL ends with its field.
-      // With a `:` it can be a password that has a `&`: hide it.
+      // With a `:` before the `@` it can be a password: hide it all.
       int i = out.indexOf('&', host);
-      if (i >= 0 && i < end && !out.substring(host, i).contains(':')) end = i;
+      int at = end > host ? out.lastIndexOf('@', end - 1) : -1;
+      if (i >= 0 && i < at && !out.substring(host, at).contains(':')) end = i;
     }
     int user = end > host ? out.lastIndexOf('@', end - 1) : -1;
     if (user >= host) {
