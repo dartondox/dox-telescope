@@ -28,7 +28,7 @@ class ReplayNote {
     try {
       String kind = note._bodyKind(req);
       if (note._refuse == null) note._lookAtUri(req.uri);
-      note._lookAtReferer(req.httpHeaders.value('referer'));
+      req.httpHeaders.forEach(note._lookAtHeader);
       req.query.keys.forEach(note._text);
       Map<String, dynamic> body = req.body;
       if (note._refuse == null && kind != 'none') note._look(body, '');
@@ -128,11 +128,14 @@ class ReplayNote {
     if (!same) _refuse = 'a part of its URL is not recorded';
   }
 
-  void _lookAtReferer(String? referer) {
-    if (referer == null) return;
-    String masked = maskUrlText(referer);
-    if (masked != referer && !masked.contains(Telescope.hidden)) {
-      _refuse ??= 'a part of its Referer header is not recorded';
+  /// refuse when the record changes a header (a URL in it) with no mark
+  void _lookAtHeader(String name, List<String> values) {
+    String key = name.toLowerCase();
+    String value = values.join(', ');
+    String kept = '${hideHeaders(<String, Object?>{key: value})[key]}';
+    if (Shaper.urlKeys.contains(key)) kept = maskUrlText(kept);
+    if (kept != value && !kept.contains(Telescope.hidden)) {
+      _refuse ??= 'a part of its header "$key" is not recorded';
     }
   }
 

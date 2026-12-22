@@ -444,14 +444,18 @@ void main() {
     }
   });
 
-  test('a changed Referer or query name is refused', () async {
-    StoredEntry e = await record(
-      'GET',
-      '/things/1',
-      headers: <String, String>{'referer': 'http://u:p@h/x'},
-    );
-    expect(await replay(<String>[e.uuid]), isNull);
-    expect(errors.lines.single, contains('Referer'));
+  test('a changed header or query name is refused', () async {
+    late StoredEntry e;
+    for (String name in <String>['referer', 'content-location', 'url']) {
+      e = await record(
+        'GET',
+        '/things/1',
+        headers: <String, String>{name: 'http://u:p@h/x'},
+      );
+      exitCode = 0;
+      expect(await replay(<String>[e.uuid]), isNull, reason: name);
+      expect(errors.lines.single, contains('header "$name"'));
+    }
     exitCode = 0;
     e = await post('/things/1?%00a=1', '{"b":1}');
     expect(await replay(<String>[e.uuid]), isNull);
@@ -470,6 +474,10 @@ void main() {
     );
     expect(
       maskUrlText('/a?url=https://a.com&proxy=bob:pw1@10.0.0.1'),
+      isNot(contains('pw1')),
+    );
+    expect(
+      maskUrlText('/a?url=https://a.com&proxy=bob%3Apw1@10.0.0.1'),
       isNot(contains('pw1')),
     );
     String plain = '/a?next=https://a.com&email=b@c.com';

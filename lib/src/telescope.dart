@@ -437,7 +437,9 @@ String maskUrlText(String text) {
       // With a `:` before the `@` it can be a password: hide it all.
       int i = out.indexOf('&', host);
       int at = end > host ? out.lastIndexOf('@', end - 1) : -1;
-      if (i >= 0 && i < at && !out.substring(host, at).contains(':')) end = i;
+      if (i >= 0 && i < at && !_colon.hasMatch(out.substring(host, at))) {
+        end = i;
+      }
     }
     int user = end > host ? out.lastIndexOf('@', end - 1) : -1;
     if (user >= host) {
@@ -450,6 +452,9 @@ String maskUrlText(String text) {
   if (q < 0) return out;
   return '${out.substring(0, q + 1)}${_maskQuery(out.substring(q + 1))}';
 }
+
+/// a `:`, also encoded
+final RegExp _colon = RegExp(':|%3a', caseSensitive: false);
 
 /// where the authority starts: after `://`, or after a leading `//`;
 /// -1 when there is none
