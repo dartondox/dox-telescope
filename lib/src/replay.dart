@@ -47,7 +47,7 @@ class ReplayNote {
       }
     } catch (_) {
       // the note never stops the record of the request
-      note._refuse = 'its input could not be read';
+      note._refuse ??= 'its input could not be read';
     }
     return jsonEncode(<String, Object?>{'refuse': note._refuse});
   }

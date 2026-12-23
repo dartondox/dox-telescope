@@ -79,7 +79,12 @@ class RequestWatcher extends Watcher {
     try {
       payload = req.all();
     } catch (_) {
-      payload = null;
+      // the body is not valid: only the query can be read
+      try {
+        payload = req.query;
+      } catch (_) {
+        // the query is not valid too
+      }
     }
     List<String> tags = <String>['status:$status'];
     if (userId != null) tags.add('Auth:$userId');
