@@ -239,6 +239,35 @@ void main() {
     }
   });
 
+  for (var (String body, String type) in <(String, String)>[
+    ('{"a":', 'application/json'),
+    ('a=1&b=%ZZ', 'application/x-www-form-urlencoded'),
+  ]) {
+    test(
+      'a body that is not valid ($type): the entry keeps the query',
+      () async {
+        // 400 from dox_core 3.3, 200 before
+        TestResponse res = await client.post(
+          '/echo?q=1&token=t',
+          body: body,
+          headers: <String, String>{'content-type': type},
+        );
+        expect(res.status, anyOf(200, 400));
+        StoredEntry req = (await stored(c, EntryType.request)).single;
+        expect(req.content['payload'], <String, Object?>{
+          'q': '1',
+          'token': '********',
+        });
+        expect(req.content['status'], res.status);
+        if (type == 'application/json') {
+          expect('${req.content}', contains('its body is not valid JSON'));
+        }
+        // the recorder makes no error of its own
+        expect(await stored(c, EntryType.exception), isEmpty);
+      },
+    );
+  }
+
   test('secrets are hidden before they are stored', () async {
     (await client.post(
       '/echo',

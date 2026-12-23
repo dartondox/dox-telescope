@@ -11,6 +11,7 @@
 - Fix: a trace of more than 500 rows shows the errors and the slow spans before the other spans.
 - Fix: a dump shows its value in the trace.
 - Fix: a request with a URL and an `@` in its query (`?next=https://a.com&email=b@c.com`) keeps its query in the record. Before, Telescope removed a part of it. The user name and the password of a URL in a query show as `********`.
+- Fix: with dox_core 3.3, the entry of a request with a body that is not valid keeps its query values. `dox replay` says that the body is not valid JSON.
 
 ## 0.0.2
 
