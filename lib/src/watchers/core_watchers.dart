@@ -88,13 +88,8 @@ class ExceptionWatcher extends Watcher {
       recordException(error, stack);
 }
 
-/// record [error], with [message] in place of its text. Not exported.
-void recordException(
-  Object error,
-  StackTrace stack, {
-  String? batchId,
-  String? message,
-}) {
+/// record [error]. Not exported.
+void recordException(Object error, StackTrace stack, {String? batchId}) {
   String trace = stack.toString();
   String place = _place(trace);
   String kind = '${error.runtimeType}';
@@ -102,7 +97,7 @@ void recordException(
     EntryType.exception,
     <String, Object?>{
       'class': kind,
-      'message': message ?? Telescope.cut('$error'),
+      'message': Telescope.cut('$error'),
       'place': place,
       'trace': Telescope.cut(trace),
     },

@@ -1,7 +1,6 @@
 ## Unreleased
 
 - Fix: for a job with `ShouldBeEncrypted`, Telescope stores `encrypted` in place of the job data. Before, it stored the constructor values in plain text. It stores the error text of the job as it is, so do not put secret values in it. Entries that are already in the table do not change. To remove them, use `dox telescope:clear`.
-- Fix: when a worker cannot decode the data of a job, the job entry and its exception entry do not get the error text, because it can contain the data. This applies to all jobs.
 - New: `dox telescope:list [type]` and `dox telescope:show <id>` print entries as JSON, for coding agents and scripts. `telescope:show` also prints the trace of the request, job or task: the time in queries, HTTP calls, Redis and the app, the slowest span, the errors and the queries that ran more than one time. The two commands only read. They run only when `APP_ENV` is `development`, `local`, `test` or `testing`.
 - New: `dox telescope:show <id> --only=<filter>` shows only some spans of the trace: `queries`, `http`, `redis`, `cache`, `logs`, `errors` or `slow`.
 - New: `dox telescope:pause`, `telescope:resume`, `telescope:monitor [tag]` and `telescope:unmonitor <tag>`. They do the same as the pause button and the Monitoring page of the dashboard.

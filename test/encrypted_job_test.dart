@@ -39,20 +39,7 @@ final JobRegistry registry = JobRegistry(<JobCodec>[
     (Map<String, Object?> data) =>
         SecretJob(card: data['card'] as String, mode: data['mode'] as String),
   ),
-  // a job that can not be decoded: the error quotes the data
-  JobCodec(
-    'BrokenJob',
-    BrokenJob,
-    (DoxJob job) => <String, Object?>{'card': secret},
-    (Map<String, Object?> data) =>
-        throw FormatException('bad card ${data['card']}'),
-  ),
 ]);
-
-class BrokenJob extends DoxJob with ShouldBeEncrypted {
-  @override
-  Future<void> handle() async {}
-}
 
 /// keeps the pushed jobs in a list
 class ListDriver extends QueueDriver implements QueueDriverFactory {
@@ -196,18 +183,6 @@ void main() {
       'processed',
       'processed',
     ]);
-    expect(await everything(c), isNot(contains(secret)));
-  });
-
-  test('a job that can not be decoded stores a safe error text', () async {
-    // a worker process: the line it logs before the event is not recorded
-    Dox().isWebServer = false;
-    addTearDown(() => Dox().isWebServer = true);
-    await BrokenJob().dispatch();
-    await driver.work();
-    expect(driver.failures.single, contains(secret));
-    StoredEntry job = (await stored(c, EntryType.job)).last;
-    expect(job.content['error'], 'FormatException: the job can not be read');
     expect(await everything(c), isNot(contains(secret)));
   });
 

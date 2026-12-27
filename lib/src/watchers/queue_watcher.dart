@@ -74,13 +74,7 @@ class JobWatcher extends Watcher {
       }
       return;
     }
-    Object? error = e.error;
     _recordJob(
-      // the data was read but not decoded: the error can quote it, and the
-      // job can be an encrypted one
-      safeError: job == null && error != null && _isKnown(e.name)
-          ? '${error.runtimeType}: the job can not be read'
-          : null,
       job: job,
       name: e.name,
       id: e.id,
@@ -98,15 +92,6 @@ class JobWatcher extends Watcher {
     );
   }
 
-  /// true when the registry has a job class with [name]
-  static bool _isKnown(String? name) {
-    try {
-      return name != null && Queue.config.jobs.byName(name) != null;
-    } catch (_) {
-      return false;
-    }
-  }
-
   /// record one state of a job. A failed job is also an exception. It
   /// never throws.
   static void _recordJob({
@@ -119,7 +104,6 @@ class JobWatcher extends Watcher {
     Duration? delay,
     Object? error,
     StackTrace? stack,
-    String? safeError,
   }) {
     try {
       _record(
@@ -132,7 +116,6 @@ class JobWatcher extends Watcher {
         delay: delay,
         error: error,
         stack: stack,
-        safeError: safeError,
       );
     } catch (_) {
       // a record never fails the job
@@ -149,7 +132,6 @@ class JobWatcher extends Watcher {
     Duration? delay,
     Object? error,
     StackTrace? stack,
-    String? safeError,
   }) {
     if (!Telescope.watches(EntryType.job) || Telescope.isOwnWork) return;
     bool pending = status == 'pending';
@@ -162,7 +144,7 @@ class JobWatcher extends Watcher {
         : (job == null ? null : _JobBatch.batchOf[job]) ?? newEntryId();
     Stopwatch? watch = job == null ? null : _JobBatch.watchOf[job];
     if (status == 'failed' && error != null && stack != null) {
-      recordException(error, stack, batchId: batch, message: safeError);
+      recordException(error, stack, batchId: batch);
     }
     recordContent(
       EntryType.job,
@@ -180,7 +162,7 @@ class JobWatcher extends Watcher {
         'delay': delay?.inSeconds,
         // before the data: large data can fill the entry, and the fields
         // after it are cut
-        'error': error == null ? null : safeError ?? Telescope.cut('$error'),
+        'error': error == null ? null : Telescope.cut('$error'),
         'data': job == null
             ? null
             : job is ShouldBeEncrypted
