@@ -312,7 +312,15 @@ void main() {
     expect((await replay(<String>[big.uuid]))!['same_status'], isTrue);
 
     StoredEntry slow = await record('GET', '/slow');
+    int before = (await stored(c, EntryType.request)).length;
     expect(await replay(<String>[slow.uuid, '--timeout=1']), isNull);
+    // the server still ends that request: its entry must not come in a later
+    // test
+    for (int i = 0; i < 100; i++) {
+      if ((await stored(c, EntryType.request)).length == before + 1) return;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    fail('no entry of the request that had a timeout');
   });
 
   test('bad arguments', () async {
