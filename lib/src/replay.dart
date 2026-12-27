@@ -231,7 +231,8 @@ class RequestReplay {
     }
     Map<String, dynamic>? note;
     try {
-      note = sdk.jsonDecode('${content[ReplayNote.key]}') as Map<String, dynamic>?;
+      note =
+          sdk.jsonDecode('${content[ReplayNote.key]}') as Map<String, dynamic>?;
     } catch (_) {
       // cut, or hidden
     }
