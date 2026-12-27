@@ -11,6 +11,9 @@ import 'core_watchers.dart';
 /// own, so the queries, logs and exceptions of the job show on its page.
 /// A failed job is also recorded on the Exceptions page.
 ///
+/// For a `ShouldBeEncrypted` job, the data is stored as `encrypted`. Its
+/// error texts are stored as they are, like for other jobs.
+///
 /// It adds a `JobMiddleware.global` and listens to `QueueEvent`. In an
 /// app with no queue nothing happens.
 class JobWatcher extends Watcher {
@@ -160,7 +163,11 @@ class JobWatcher extends Watcher {
         // before the data: large data can fill the entry, and the fields
         // after it are cut
         'error': error == null ? null : Telescope.cut('$error'),
-        'data': job == null ? null : _data(job),
+        'data': job == null
+            ? null
+            : job is ShouldBeEncrypted
+            ? 'encrypted'
+            : _data(job),
       },
       tags: <String>[status, if (job != null) '${job.runtimeType}'],
       batchId: batch,

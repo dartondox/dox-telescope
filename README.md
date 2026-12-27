@@ -144,6 +144,8 @@ Telescope replaces these values with `********` before it writes them:
 - the secrets in the query and the fragment of a URL in the headers `Referer`, `Location`, `Content-Location` and `Refresh`, for a request, its answer and the HTTP client.
 - the secrets in the query of a URL in a field named `url`, `uri`, `href`, `link`, `redirect`, `redirect_url`, `redirect_uri`, `return_url`, `callback_url`, `location` or `referer` (for example in the data of a job)
 
+For a job with `ShouldBeEncrypted`, Telescope stores `encrypted` in place of the job data. It stores the error text of the job as it is, so do not put secret values in the errors of the job. Do not build the `uniqueId` of the job from secret values, because it is stored as plain text.
+
 Telescope changes only the parts of a URL that can hold a secret: the user and password, the fragment (`#...`) and the values of the hidden fields in the query. The rest of the text stays as it was. A text with no `?`, `#` or `@` (for example `Conference Room A`) does not change. A text that is not a URL but has one of these characters is stored up to that character, then `********`.
 
 In a field with a different name, for example `webhook_url`, a URL is stored in full. Add that name to `hiddenFields`.
