@@ -962,24 +962,17 @@ void main() {
     });
 
     test('M1b: a database error shows a plain failed state', () async {
-      // a row that is no JSON at all: every JSON function refuses it
-      await QueryBuilder.table('telescope_entries')
-          .withConnection(c)
-          .insertMany(<Map<String, dynamic>>[
-            <String, dynamic>{
-              'uuid': 'broken0000000000000000000000000a',
-              'batch_id': 'b',
-              'type': 'requests',
-              'content': 'not json',
-              'created_at': DateTime.now().toUtc(),
-            },
-          ]);
+      // the search reads the tags table, so without it the query fails.
+      // (A row that is no JSON is not enough: MariaDB skips it.)
+      addTearDown(() => remakeTables(c));
+      await Schema(SqlQueryBuilder().getDBDriver(c)).drop(TelescopeTables.tags);
       TestResponse page = await client.get('/telescope/requests?q=status:500');
       page.expectStatus(200);
       expect(page.body, contains('The search failed'));
       expect(page.body, isNot(matches(RegExp(r'\w+Exception[(:]'))));
       expect(page.body, isNot(contains('SELECT')));
       expect(page.body, isNot(contains('json')));
+      expect(page.body, isNot(contains(TelescopeTables.tags)));
     });
 
     test('M2: a cut entry keeps its times and its timeline', () async {

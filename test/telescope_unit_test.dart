@@ -178,6 +178,15 @@ void main() {
     expect(a1.tags, <String>['type:queries']);
   });
 
+  test('content that the driver gives decoded (MariaDB) is kept', () {
+    StoredEntry entry = StoredEntry(<String, dynamic>{
+      'sequence': 1,
+      'type': 'requests',
+      'content': <String, dynamic>{'uri': '/a'},
+    });
+    expect(entry.content, <String, Object?>{'uri': '/a'});
+  });
+
   for (String c in connections) {
     group('$c |', () {
       setUp(() => remakeTables(c));
