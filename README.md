@@ -137,13 +137,14 @@ Telescope replaces these values with `********` before it writes them:
 - the columns of a model that `toJson()` does not show (`hidden`, `visibleFields`, `makeHidden`): in the changes of an update, and in a model that a controller gives or that you dump (Telescope stores its `toJson()`)
 - the fragment of a URL (the part after `#`, for example `#access_token=...`)
 - the part after `session:`, `rate_limit:` and `auth:throttle:` in a cache key or a Redis key (`hiddenKeyPrefixes`). Telescope does not write the value of such a key. Thus a session id and the data of a session never go into the tables.
-- the data of a job with `ShouldBeEncrypted`: Telescope stores `encrypted`. It stores the error text of the job as it is, so do not put secret values in the errors of the job. Do not build the `uniqueId` of the job from secret values, because it is stored as plain text.
 - the headers of `hiddenHeaders`: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-csrf-token`, `x-xsrf-token` and `x-api-key`
 - the fields of `hiddenFields`, at all depths of the input, the session, the answer, the cache values, the log data and the query values: `password`, `password_confirmation`, `current_password`, `token`, `access_token`, `refresh_token`, `secret`, `client_secret`, `api_key`, `_token` and `csrf_token`
 - the passwords of the Redis commands `AUTH`, `HELLO`, `MIGRATE ... AUTH`, `CONFIG SET` and `ACL SETUSER`, and the user and password in an HTTP client URL
 - the hidden headers of an HTTP client request and of its answer
 - the secrets in the query and the fragment of a URL in the headers `Referer`, `Location`, `Content-Location` and `Refresh`, for a request, its answer and the HTTP client.
 - the secrets in the query of a URL in a field named `url`, `uri`, `href`, `link`, `redirect`, `redirect_url`, `redirect_uri`, `return_url`, `callback_url`, `location` or `referer` (for example in the data of a job)
+
+For a job with `ShouldBeEncrypted`, Telescope stores `encrypted` in place of the job data. It stores the error text of the job as it is, so do not put secret values in the errors of the job. Do not build the `uniqueId` of the job from secret values, because it is stored as plain text.
 
 Telescope changes only the parts of a URL that can hold a secret: the user and password, the fragment (`#...`) and the values of the hidden fields in the query. The rest of the text stays as it was. A text with no `?`, `#` or `@` (for example `Conference Room A`) does not change. A text that is not a URL but has one of these characters is stored up to that character, then `********`.
 
