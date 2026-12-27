@@ -89,9 +89,12 @@ class StoredEntry {
     _ => int.tryParse('$value'),
   };
 
-  static Map<String, Object?> _decode(Object? text) {
+  static Map<String, Object?> _decode(Object? stored) {
     try {
-      Object? value = const JsonDecoder().convert('$text');
+      // MariaDB keeps JSON in LONGTEXT: its driver gives it decoded
+      Object? value = stored is Map
+          ? stored
+          : const JsonDecoder().convert('$stored');
       if (value is Map<String, Object?>) return value;
     } catch (_) {
       // a broken row shows as empty
