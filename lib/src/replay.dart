@@ -1,7 +1,9 @@
-import 'dart:convert';
+import 'dart:convert' show utf8;
+import 'dart:convert' as sdk show jsonDecode, jsonEncode;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dox_convert/dox_convert.dart' show jsonEncode;
 import 'package:dox_core/dox_core.dart' show DoxRequest;
 import 'package:dox_core/http/request/http_request_body.dart';
 
@@ -229,7 +231,7 @@ class RequestReplay {
     }
     Map<String, dynamic>? note;
     try {
-      note = jsonDecode('${content[ReplayNote.key]}') as Map<String, dynamic>?;
+      note = sdk.jsonDecode('${content[ReplayNote.key]}') as Map<String, dynamic>?;
     } catch (_) {
       // cut, or hidden
     }
@@ -351,7 +353,7 @@ class RequestReplay {
       for (MapEntry<Object?, Object?> e in payload.entries)
         if (!queryOnly.contains('${e.key}')) '${e.key}': e.value,
     });
-    if (kind == 'json') return utf8.encode(jsonEncode(filled));
+    if (kind == 'json') return utf8.encode(sdk.jsonEncode(filled));
     List<String> parts = <String>[];
     _form(parts, '', filled);
     return utf8.encode(parts.join('&'));
@@ -429,7 +431,7 @@ class ReplayAnswer {
   /// the JSON value of [text], or the text when it is not JSON
   Object? get body {
     try {
-      return jsonDecode(text);
+      return sdk.jsonDecode(text);
     } on FormatException {
       return text;
     }
@@ -491,7 +493,7 @@ class _Filler {
 
   static Object? _parse(String path, String text) {
     try {
-      return jsonDecode(text);
+      return sdk.jsonDecode(text);
     } on FormatException {
       throw ArgumentError(
         'The recorded value of "$path" was not a text. Give --set a JSON '

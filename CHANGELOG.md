@@ -13,6 +13,8 @@
 - Fix: a request with a URL and an `@` in its query (`?next=https://a.com&email=b@c.com`) keeps its query in the record. Before, Telescope removed a part of it. The user name and the password of a URL in a query show as `********`.
 - Fix: with dox_core 3.3, the entry of a request with a body that is not valid keeps its query values. `dox replay` says that the body is not valid JSON.
 - Changed: the package accepts `dox_http_client` 0.1.0.
+- Faster: the package now uses the JSON code of `dox_convert`, which is faster than `dart:convert`. The results and the errors do not change.
+- This package now depends on `dox_convert`.
 
 ## 0.0.2
 
