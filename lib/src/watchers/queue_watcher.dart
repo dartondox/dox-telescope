@@ -11,6 +11,9 @@ import 'core_watchers.dart';
 /// own, so the queries, logs and exceptions of the job show on its page.
 /// A failed job is also recorded on the Exceptions page.
 ///
+/// For a `ShouldBeEncrypted` job, `encrypted` is stored in place of its
+/// data and of its error texts.
+///
 /// It adds a `JobMiddleware.global` and listens to `QueueEvent`. In an
 /// app with no queue nothing happens.
 class JobWatcher extends Watcher {
@@ -51,6 +54,16 @@ class JobWatcher extends Watcher {
 
   static void _onEvent(QueueEvent e) {
     DoxJob? job = e.job;
+    Object? thrown = e.error;
+    if (thrown != null) {
+      if (job is ShouldBeEncrypted) {
+        keepSecret(thrown);
+      } else if (job == null && _isKnown(e.name)) {
+        // the data was read but not decoded: the error can quote it, and
+        // the job can be an encrypted one
+        keepSecret(thrown, '${thrown.runtimeType}: the job can not be read');
+      }
+    }
     if (e.type == QueueEventType.processing) {
       if (job != null) _JobBatch.inWorker[job] = true;
       return;
@@ -87,6 +100,15 @@ class JobWatcher extends Watcher {
         _ => 'released',
       },
     );
+  }
+
+  /// true when the registry has a job class with [name]
+  static bool _isKnown(String? name) {
+    try {
+      return name != null && Queue.config.jobs.byName(name) != null;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// record one state of a job. A failed job is also an exception. It
@@ -160,7 +182,11 @@ class JobWatcher extends Watcher {
         // before the data: large data can fill the entry, and the fields
         // after it are cut
         'error': error == null ? null : Telescope.cut('$error'),
-        'data': job == null ? null : _data(job),
+        'data': job == null
+            ? null
+            : job is ShouldBeEncrypted
+            ? encrypted
+            : _data(job),
       },
       tags: <String>[status, if (job != null) '${job.runtimeType}'],
       batchId: batch,
@@ -204,6 +230,18 @@ class _JobBatch extends JobMiddleware {
   @override
   Future<void> handle(DoxJob job, JobNext next) async {
     if (!Telescope.isOn) return next();
+    if (job is ShouldBeEncrypted) {
+      JobNext run = next;
+      // before the queue logs or reports the error
+      next = () async {
+        try {
+          await run();
+        } catch (error) {
+          keepSecret(error);
+          rethrow;
+        }
+      };
+    }
     String batch = newEntryId();
     batchOf[job] = batch;
     watchOf[job] = Stopwatch()..start();
