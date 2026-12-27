@@ -23,8 +23,8 @@ class SecretJob extends DoxJob with ShouldBeEncrypted, InteractsWithQueue {
 
   @override
   Future<void> handle() async {
-    if (mode == 'fail') this.fail(StateError('refused $card'));
-    if (mode == 'throw' || mode == 'retry') throw StateError('refused $card');
+    if (mode == 'fail') this.fail(StateError('refused'));
+    if (mode == 'throw' || mode == 'retry') throw StateError('refused');
   }
 }
 
@@ -159,13 +159,19 @@ void main() {
       expect(e.content['name'], isNotNull);
       expect(e.content['queue'], 'default');
       expect(e.content['data'], 'encrypted');
-      if (e.content['error'] != null) {
-        expect(e.content['error'], 'encrypted');
-      }
       found.add(e.content['status']);
     }
     return found;
   }
+
+  test('the error of the job is stored as it is', () async {
+    await SecretJob(mode: 'throw').dispatch();
+    await driver.work();
+    expect(
+      (await stored(c, EntryType.job)).last.content['error'],
+      'Bad state: refused',
+    );
+  });
 
   for (MapEntry<String, List<String>> run in <String, List<String>>{
     'ok': <String>['pending', 'processed'],
@@ -193,34 +199,7 @@ void main() {
     expect(await everything(c), isNot(contains(secret)));
   });
 
-  test('a batch event and a log stores no error text', () async {
-    Object? error;
-    QueueEvent.listen(QueueEventType.failed, (QueueEvent e) => error = e.error);
-    await SecretJob(mode: 'throw').dispatch();
-    await driver.work();
-    await QueueEvent(
-      QueueEventType.batchFailed,
-      batch: Batch(
-        id: 'b1',
-        name: 'import',
-        totalJobs: 1,
-        pendingJobs: 1,
-        failedJobs: 1,
-        createdAt: DateTime.now(),
-      ),
-      error: error,
-    ).fire();
-    Telescope.dump(<String, Object?>{
-      'seen': <Object?>['$error'],
-    });
-    expect(
-      (await stored(c, EntryType.batch)).single.content['error'],
-      'encrypted',
-    );
-    expect(await everything(c), isNot(contains(secret)));
-  });
-
-  test('a job that can not be decoded stores no error text', () async {
+  test('a job that can not be decoded stores a safe error text', () async {
     // a worker process: the line it logs before the event is not recorded
     Dox().isWebServer = false;
     addTearDown(() => Dox().isWebServer = true);

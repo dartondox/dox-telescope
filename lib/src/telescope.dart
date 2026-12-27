@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:math' show min;
 
 import 'package:dox_core/dox_core.dart' show Dox;
@@ -185,51 +184,6 @@ class Telescope {
       Shaper.cutBytes(text, _config?.maxContentBytes ?? 16 * 1024);
 }
 
-/// what Telescope stores in place of the values of an encrypted job
-const String encrypted = 'encrypted';
-
-/// error texts that can quote secret values, each with the text to store
-/// in its place
-// ponytail: the last 100 only. An error is recorded right after it is
-// thrown, so more is needed only if that many fail in between.
-final Map<String, String> _secrets = <String, String>{};
-
-/// From now, no entry gets the text of [error]: [as] is stored in its
-/// place. Not exported.
-void keepSecret(Object error, [String as = encrypted]) {
-  try {
-    String text = '$error';
-    if (text.isEmpty) return;
-    for (String t in <String>{text, Telescope.cut(text)}) {
-      _secrets[t] = as;
-      if (_secrets.length > 100) _secrets.remove(_secrets.keys.first);
-    }
-  } catch (_) {
-    // an error with no text has nothing to hide
-  }
-}
-
-/// [value] with the secret texts replaced, also in its maps and lists
-Object? _withoutSecrets(Object? value) {
-  if (value is String) {
-    String text = value;
-    for (MapEntry<String, String> s in _secrets.entries) {
-      text = text.replaceAll(s.key, s.value);
-    }
-    return text;
-  }
-  if (value is Map<String, Object?>) {
-    return <String, Object?>{
-      for (MapEntry<String, Object?> e in value.entries)
-        e.key: _withoutSecrets(e.value),
-    };
-  }
-  if (value is List<Object?> && value is! TypedData) {
-    return <Object?>[for (Object? v in value) _withoutSecrets(v)];
-  }
-  return value;
-}
-
 /// Record an entry from a watcher of this package. Not exported: watchers
 /// of an app use `Telescope.record` with a `TelescopeEntry`.
 void recordContent(
@@ -260,9 +214,7 @@ void recordContent(
     DateTime now = at ?? DateTime.now().toUtc();
     IncomingEntry entry = IncomingEntry(
       type,
-      _secrets.isEmpty
-          ? content
-          : _withoutSecrets(content) as Map<String, Object?>,
+      content,
       createdAt: now,
       times: timesOf(type, content, now),
       // a tag gets its stored form once, here: every compare sees it

@@ -11,8 +11,8 @@ import 'core_watchers.dart';
 /// own, so the queries, logs and exceptions of the job show on its page.
 /// A failed job is also recorded on the Exceptions page.
 ///
-/// For a `ShouldBeEncrypted` job, `encrypted` is stored in place of its
-/// data and of its error texts.
+/// For a `ShouldBeEncrypted` job, the data is stored as `encrypted`. Its
+/// error texts are stored as they are, like for other jobs.
 ///
 /// It adds a `JobMiddleware.global` and listens to `QueueEvent`. In an
 /// app with no queue nothing happens.
@@ -54,16 +54,6 @@ class JobWatcher extends Watcher {
 
   static void _onEvent(QueueEvent e) {
     DoxJob? job = e.job;
-    Object? thrown = e.error;
-    if (thrown != null) {
-      if (job is ShouldBeEncrypted) {
-        keepSecret(thrown);
-      } else if (job == null && _isKnown(e.name)) {
-        // the data was read but not decoded: the error can quote it, and
-        // the job can be an encrypted one
-        keepSecret(thrown, '${thrown.runtimeType}: the job can not be read');
-      }
-    }
     if (e.type == QueueEventType.processing) {
       if (job != null) _JobBatch.inWorker[job] = true;
       return;
@@ -84,7 +74,13 @@ class JobWatcher extends Watcher {
       }
       return;
     }
+    Object? error = e.error;
     _recordJob(
+      // the data was read but not decoded: the error can quote it, and the
+      // job can be an encrypted one
+      safeError: job == null && error != null && _isKnown(e.name)
+          ? '${error.runtimeType}: the job can not be read'
+          : null,
       job: job,
       name: e.name,
       id: e.id,
@@ -123,6 +119,7 @@ class JobWatcher extends Watcher {
     Duration? delay,
     Object? error,
     StackTrace? stack,
+    String? safeError,
   }) {
     try {
       _record(
@@ -135,6 +132,7 @@ class JobWatcher extends Watcher {
         delay: delay,
         error: error,
         stack: stack,
+        safeError: safeError,
       );
     } catch (_) {
       // a record never fails the job
@@ -151,6 +149,7 @@ class JobWatcher extends Watcher {
     Duration? delay,
     Object? error,
     StackTrace? stack,
+    String? safeError,
   }) {
     if (!Telescope.watches(EntryType.job) || Telescope.isOwnWork) return;
     bool pending = status == 'pending';
@@ -163,7 +162,7 @@ class JobWatcher extends Watcher {
         : (job == null ? null : _JobBatch.batchOf[job]) ?? newEntryId();
     Stopwatch? watch = job == null ? null : _JobBatch.watchOf[job];
     if (status == 'failed' && error != null && stack != null) {
-      recordException(error, stack, batchId: batch);
+      recordException(error, stack, batchId: batch, message: safeError);
     }
     recordContent(
       EntryType.job,
@@ -181,11 +180,11 @@ class JobWatcher extends Watcher {
         'delay': delay?.inSeconds,
         // before the data: large data can fill the entry, and the fields
         // after it are cut
-        'error': error == null ? null : Telescope.cut('$error'),
+        'error': error == null ? null : safeError ?? Telescope.cut('$error'),
         'data': job == null
             ? null
             : job is ShouldBeEncrypted
-            ? encrypted
+            ? 'encrypted'
             : _data(job),
       },
       tags: <String>[status, if (job != null) '${job.runtimeType}'],
@@ -230,18 +229,6 @@ class _JobBatch extends JobMiddleware {
   @override
   Future<void> handle(DoxJob job, JobNext next) async {
     if (!Telescope.isOn) return next();
-    if (job is ShouldBeEncrypted) {
-      JobNext run = next;
-      // before the queue logs or reports the error
-      next = () async {
-        try {
-          await run();
-        } catch (error) {
-          keepSecret(error);
-          rethrow;
-        }
-      };
-    }
     String batch = newEntryId();
     batchOf[job] = batch;
     watchOf[job] = Stopwatch()..start();
