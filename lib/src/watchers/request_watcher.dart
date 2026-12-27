@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show ProcessInfo;
 
+import 'package:dox_convert/dox_convert.dart';
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_orm/dox_orm.dart' show Model;
 import 'package:dox_core/isolate/group_identity.dart';
